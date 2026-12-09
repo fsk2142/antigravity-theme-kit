@@ -1,0 +1,12 @@
+node_modules/
+*.tgz
+*.log
+daemon.pid
+daemon.log
+prefs.json
+.kit-manifest.json
+.lnk-backups.json
+BUGS-*.md
+BUGS.md
+.DS_Store
+Thumbs.db

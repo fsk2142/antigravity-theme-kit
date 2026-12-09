@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <rect x="2.5" y="3.5" width="19" height="17" rx="4" fill="var(--atk-accent-soft, #FCEAEA)" stroke="var(--atk-accent, #EC4141)" stroke-width="1.5"/>
+  <rect x="6" y="13" width="2.8" height="4.8" rx="1" fill="var(--atk-accent-hover, #F48A8A)" opacity="0.72"/>
+  <rect x="10.6" y="10.2" width="2.8" height="7.6" rx="1" fill="var(--atk-accent, #EC4141)"/>
+  <rect x="15.2" y="7.5" width="2.8" height="10.3" rx="1" fill="var(--atk-accent-deep, #C20C0C)"/>
+  <path d="M6.4 10.8 L11.6 8 L17.2 5.6" stroke="var(--atk-gold, #E5A93C)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,2482 @@
+/**
+ * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.0.0)
+ *
+ * 职责：
+ *   1. 管理多套可插拔主题（themes/<id>/theme.json + 可选 extras.css / extras.js）
+ *   2. 根据激活主题动态生成语义变量样式表，兼容所有 Antigravity 2.34–2.38+ 原生变量
+ *   3. 提供 9 项细粒度功能开关（侧边栏律动条、会话窗口律动条、黑胶图标、播放器按钮、
+ *      律动统计、实时速度胶囊、官方额度条/额度信息、完成提示音、右下角胶囊）
+ *   4. 管理主题专属 extras.js 的 mount / dispose 生命周期隔离，切换主题零残留
+ */
+;(() => {
+  if (typeof window.__ATK_DISPOSE__ === 'function') {
+    try { window.__ATK_DISPOSE__(); } catch {}
+  }
+
+  const BUNDLE = window.__ATK_BUNDLE__;
+  if (!BUNDLE || !Array.isArray(BUNDLE.themes)) return;
+
+  const IS_TOP_WINDOW = window.top === window;
+  const IS_SWARM_FRAME = !!(
+    window.location &&
+    ((window.location.protocol === 'plugin:' && /^swarm--/i.test(window.location.hostname || '')) ||
+      /^plugin:\/\/swarm--/i.test(String(window.location.href || '')))
+  );
+  if (!IS_TOP_WINDOW && !IS_SWARM_FRAME) return;
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const LS_STATE_KEY = 'atk_theme_state_v1';
+  const LS_SETTINGS_KEY = 'atk_feature_settings_v1';
+
+  const PALETTE_ICON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="atk_gp_bg" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F7DFB8"/><stop offset="55%" stop-color="#E4B87E"/><stop offset="100%" stop-color="#C68E4D"/></linearGradient><linearGradient id="atk_gp_hi" x1="5" y1="4" x2="18" y2="14" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient></defs><path d="M12 3 C6.7 3 2.8 6.9 2.8 12 C2.8 17 6.8 20.8 11.7 20.8 C13.5 20.8 14.7 19.6 14.7 18.1 C14.7 17.3 14.3 16.7 14.3 16.1 C14.3 15.3 15 14.7 15.9 14.7 H17.7 C20.1 14.7 21.2 12.9 21.2 10.8 C21.2 6.4 17.1 3 12 3 Z" fill="url(#atk_gp_bg)" stroke="#A9743A" stroke-width="0.9"/><path d="M12 3.8 C7.3 3.8 3.7 7.2 3.7 11.8 C3.7 13.8 4.4 15.6 5.6 17 C4.9 14.9 5.2 11.8 7.5 9.2 C10.3 6.1 15.1 5.1 19.2 6.8 C17.6 4.9 15 3.8 12 3.8 Z" fill="url(#atk_gp_hi)"/><circle cx="7.7" cy="10.4" r="1.65" fill="#EC4141"/><circle cx="7.2" cy="9.9" r="0.5" fill="#FFFFFF" opacity="0.75"/><circle cx="11.3" cy="7.5" r="1.65" fill="#F59E0B"/><circle cx="10.8" cy="7.0" r="0.5" fill="#FFFFFF" opacity="0.75"/><circle cx="15.3" cy="8.3" r="1.65" fill="#22A06B"/><circle cx="14.8" cy="7.8" r="0.5" fill="#FFFFFF" opacity="0.75"/><circle cx="17.2" cy="11.6" r="1.5" fill="#6D5BD0"/><circle cx="16.7" cy="11.1" r="0.45" fill="#FFFFFF" opacity="0.75"/><circle cx="10.2" cy="16.2" r="1.35" fill="#FFFFFF" fill-opacity="0.72" stroke="#B27D42" stroke-width="0.7"/></svg>';
+  const STATS_ICON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2.8" y="3.5" width="18.4" height="17" rx="4.2" fill="color-mix(in srgb, var(--atk-accent, var(--primary, #3B82F6)) 14%, transparent)" stroke="var(--atk-accent, var(--primary, #3B82F6))" stroke-opacity="0.72" stroke-width="1.15"/><path d="M5.5 4.4 H18.5" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="0.8" stroke-linecap="round"/><rect x="6" y="13" width="2.8" height="5.2" rx="1.1" fill="color-mix(in srgb, var(--atk-accent, var(--primary, #3B82F6)) 52%, #FFFFFF)"/><rect x="10.6" y="10" width="2.8" height="8.2" rx="1.1" fill="var(--atk-accent, var(--primary, #3B82F6))"/><rect x="15.2" y="7.2" width="2.8" height="11" rx="1.1" fill="var(--atk-accent-deep, var(--atk-accent, #1D4ED8))"/><path d="M6.6 10.6 L11.4 8.0 L17.2 5.7" stroke="var(--atk-gold, #F59E0B)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17.2" cy="5.7" r="1.25" fill="#FDE68A" stroke="var(--atk-gold, #D97706)" stroke-width="0.65"/></svg>';
+
+  const DEFAULT_SETTINGS = {
+    eqDock: true,           // 会话窗口 42 柱律动条
+    composerDecor: true,    // 输入框边角氛围纹理（贴弧顶沿 + 边角微纹，开启时覆盖官方节日雪地/结霜）
+    sidebarEq: true,        // 侧边栏运行中律动条
+    workspaceVinyl: true,   // 侧边栏黑胶/唱片袋图标
+    playStopBtn: true,      // 发送/停止键播放器样式
+    ambientFx: true,        // 全屏主题氛围飘落特效
+    ambientDensity: 1.0,    // 粒子密度倍率：0.5 ~ 2.0（步进 0.25）
+    ambientSpeed: 1.0,      // 飘落速度倍率：0.5 ~ 2.0（步进 0.25）
+    rhythmStats: true,      // 律动统计入口与看板
+    liveMetricsPill: true,  // 对话框下方实时遥测胶囊
+    mergeContextRing: true, // 融合官方上下文圆环（开=用胶囊并隐藏官方，关=隐藏胶囊圆环用官方）
+    capsuleQuotaInfo: true, // 悬浮卡片 Token 下方显示模型额度信息栏
+    officialQuota: true,    // 官方额度条与额度信息
+    holidayAutoYield: true, // 兼容官方节日特效（检测到官方节日特效时自动避让本插件飘落层）
+    completionSound: false, // 生成完成双音提示音
+    lowSpecMode: false,     // 低配流畅模式（降帧减粒子、关闭毛玻璃与装饰脉冲）
+  };
+
+  const FEATURE_GROUPS = [
+    { id: 'fx', title: '核心视觉动效' },
+    { id: 'info', title: '信息与用量展示' },
+    { id: 'compat', title: '兼容与声音' },
+  ];
+
+  const FEATURE_META = [
+    // 一、核心视觉动效
+    { key: 'ambientFx', group: 'fx', label: '全屏氛围飘落动效', attr: 'data-atk-ambient-fx' },
+    { key: 'eqDock', group: 'fx', label: '会话窗口活动动效', attr: 'data-atk-eq-dock' },
+    { key: 'composerDecor', group: 'fx', label: '输入框边角纹理', attr: 'data-atk-composer-decor' },
+    { key: 'sidebarEq', group: 'fx', label: '侧边栏活动会话动效', attr: 'data-atk-sidebar-eq' },
+    { key: 'workspaceVinyl', group: 'fx', label: '侧边栏会话图标', attr: 'data-atk-ws-vinyl' },
+    { key: 'playStopBtn', group: 'fx', label: '开始/暂停图标', attr: 'data-atk-play-btn' },
+    // 二、信息展示
+    { key: 'liveMetricsPill', group: 'info', label: '底部实时遥测', attr: 'data-atk-live-pill' },
+    { key: 'rhythmStats', group: 'info', label: '用量统计看板', attr: 'data-atk-rhythm-stats' },
+    { key: 'capsuleQuotaInfo', group: 'info', label: '悬浮卡片模型额度', attr: 'data-atk-capsule-quota' },
+    { key: 'officialQuota', group: 'info', label: '官方额度条', attr: 'data-atk-official-quota' },
+    // 三、兼容与声音
+    { key: 'mergeContextRing', group: 'compat', label: '融合官方上下文圆环', attr: 'data-atk-merge-ctx-ring' },
+    { key: 'holidayAutoYield', group: 'compat', label: '节日特效自动避让', attr: 'data-atk-holiday-yield' },
+    { key: 'completionSound', group: 'compat', label: '生成完成提示音', attr: 'data-atk-sound' },
+    { key: 'lowSpecMode', group: 'compat', label: '低配流畅模式（降帧省电）', attr: 'data-atk-low-spec' },
+  ];
+
+  let disposed = false;
+  let statsDays = 30;
+  let lastStatsPayload = null;
+  let liveTimerId = 0;
+  let lastCurtainHex = '';
+  let activeExtrasId = null;
+  let activeExtrasDispose = null;
+  const extrasRegistry = window.__ATK_EXTRAS_REGISTRY__ || (window.__ATK_EXTRAS_REGISTRY__ = {});
+  const boundListeners = [];
+
+  const lsGet = (k) => {
+    try { return Storage.prototype.getItem.call(localStorage, k); } catch { return null; }
+  };
+  const lsSet = (k, v) => {
+    try { Storage.prototype.setItem.call(localStorage, k, v); } catch {}
+  };
+
+  const normalizeState = (raw) => {
+    const defaultId = BUNDLE.themes[0]?.id || 'netease-red';
+    if (!raw || typeof raw !== 'object') return { themeId: defaultId, mode: 'light' };
+    // 一次性向后兼容迁移：旧版 mode: 'off' 统一转为 themeId: 'native'
+    if (raw.mode === 'off') return { themeId: 'native', mode: 'light' };
+    const themeId = typeof raw.themeId === 'string' && raw.themeId.trim() ? raw.themeId.trim() : defaultId;
+    const mode = ['light', 'dark', 'auto'].includes(raw.mode) ? raw.mode : 'light';
+    return { themeId, mode };
+  };
+
+  let _cachedState = null;
+  let _cachedStateRaw = null;
+  let _cachedSettings = null;
+  let _cachedSettingsRaw = null;
+
+  const readState = () => {
+    try {
+      const raw = lsGet(LS_STATE_KEY) || '';
+      if (_cachedState && raw === _cachedStateRaw) return _cachedState;
+      _cachedStateRaw = raw;
+      if (raw) {
+        _cachedState = normalizeState(JSON.parse(raw));
+        return _cachedState;
+      }
+    } catch {}
+    _cachedState = normalizeState(null);
+    return _cachedState;
+  };
+
+  let userMutatedPrefs = false;
+  let prefsPushTimer = 0;
+  const pushPrefsToDaemon = () => {
+    if (!BUNDLE.prefsUrl) return;
+    if (prefsPushTimer) clearTimeout(prefsPushTimer);
+    prefsPushTimer = setTimeout(() => {
+      prefsPushTimer = 0;
+      try {
+        fetch(BUNDLE.prefsUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ state: readState(), settings: readSettings() }),
+        }).catch(() => {});
+      } catch {}
+    }, 80);
+  };
+
+  const writeState = (next, fromHydrate = false) => {
+    _cachedState = normalizeState(next);
+    const raw = JSON.stringify(_cachedState);
+    _cachedStateRaw = raw;
+    lsSet(LS_STATE_KEY, raw);
+    if (!fromHydrate) {
+      userMutatedPrefs = true;
+      pushPrefsToDaemon();
+    }
+  };
+
+  const readSettings = () => {
+    try {
+      const raw = lsGet(LS_SETTINGS_KEY) || '';
+      if (_cachedSettings && raw === _cachedSettingsRaw) return _cachedSettings;
+      _cachedSettingsRaw = raw;
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p === 'object') {
+          _cachedSettings = { ...DEFAULT_SETTINGS, ...p };
+          return _cachedSettings;
+        }
+      }
+    } catch {}
+    _cachedSettings = { ...DEFAULT_SETTINGS };
+    return _cachedSettings;
+  };
+
+  const writeSettings = (next, fromHydrate = false) => {
+    _cachedSettings = (next && typeof next === 'object') ? { ...DEFAULT_SETTINGS, ...next } : { ...DEFAULT_SETTINGS };
+    const raw = JSON.stringify(_cachedSettings);
+    _cachedSettingsRaw = raw;
+    lsSet(LS_SETTINGS_KEY, raw);
+    if (!fromHydrate) {
+      userMutatedPrefs = true;
+      pushPrefsToDaemon();
+    }
+  };
+
+  const markNode = (el) => {
+    el.setAttribute('data-ag-plugin-ui', '1');
+    el.setAttribute('data-ag-no-i18n', '1');
+    el.setAttribute('data-atk-owned', '1');
+    return el;
+  };
+
+  const addListener = (el, type, fn, opts) => {
+    if (!el || typeof el.addEventListener !== 'function') return;
+    el.addEventListener(type, fn, opts);
+    boundListeners.push({ el, type, fn, opts });
+  };
+
+  addListener(window, 'storage', (ev) => {
+    if (!ev || ev.key === LS_STATE_KEY) { _cachedState = null; _cachedStateRaw = null; }
+    if (!ev || ev.key === LS_SETTINGS_KEY) { _cachedSettings = null; _cachedSettingsRaw = null; }
+  });
+
+  const resolveSystemMode = () => {
+    try {
+      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+    } catch {}
+    return 'light';
+  };
+
+  const findThemeById = (id) => (id === 'native' ? null : (BUNDLE.themes.find((t) => t.id === id) || BUNDLE.themes[0] || null));
+
+  // 检测 Antigravity 原生「对比度：默认 / 强烈」（读取 html 内联 style，不受主题 !important 遮挡）
+  const detectNativeStrongContrast = () => {
+    try {
+      const st = document.documentElement && document.documentElement.style;
+      if (!st) return false;
+      const fg = String(st.getPropertyValue('--foreground') || '').trim().toLowerCase();
+      if (fg === '#000' || fg === '#000000' || fg === 'rgb(0, 0, 0)' || fg === '#fff' || fg === '#ffffff' || fg === 'rgb(255, 255, 255)') return true;
+      const bd = String(st.getPropertyValue('--border') || '').trim();
+      const bm = bd.match(/\/\s*([0-9.]+)\s*\)|,\s*([0-9.]+)\s*\)/);
+      if (bm) {
+        const a = parseFloat(bm[1] || bm[2] || '0');
+        if (a >= 0.105) return true;
+      }
+      const mu = String(st.getPropertyValue('--muted') || '').trim();
+      const mm = mu.match(/\/\s*([0-9.]+)\s*\)|,\s*([0-9.]+)\s*\)/);
+      if (mm) {
+        const a = parseFloat(mm[1] || mm[2] || '0');
+        if (a >= 0.055) return true;
+      }
+    } catch {}
+    return false;
+  };
+
+  // 将 theme.json 的浅/暗令牌编译为完整的 CSS 变量块（同时兼容 --atk-*、--ncm-* 与 Antigravity 原生变量，并响应原生高对比度）
+  const themeVarsCssCache = new Map();
+  const buildThemeVarsCss = (theme, polarity, strongContrast = false) => {
+    const rawP = theme && theme[polarity];
+    if (!rawP) return '';
+    const cacheKey = `${theme.id}|${polarity}|${strongContrast ? 1 : 0}`;
+    if (themeVarsCssCache.has(cacheKey)) return themeVarsCssCache.get(cacheKey);
+    const ink = polarity === 'dark' ? '#FFFFFF' : '#000000';
+    const mixInk = (c, pct) => (strongContrast && c ? `color-mix(in srgb, ${c} ${100 - pct}%, ${ink})` : c);
+    const p = strongContrast ? {
+      ...rawP,
+      accent: polarity === 'dark' ? (rawP.accentHover || rawP.accent) : (rawP.accentDeep || rawP.accent),
+      text1: mixInk(rawP.text1, 48),
+      text2: mixInk(rawP.text2, 36),
+      text3: mixInk(rawP.text3, 30),
+      text4: mixInk(rawP.text4, 28),
+      text5: mixInk(rawP.text5, 24),
+      border1: mixInk(rawP.border1, 30),
+      border2: mixInk(rawP.border2, 34),
+      border3: mixInk(rawP.border3, 36),
+      border4: mixInk(rawP.border4, 38),
+      composerBorder: mixInk(rawP.composerBorder, 32),
+      sidebar: polarity === 'dark' ? `color-mix(in srgb, ${rawP.sidebar} 78%, #000000)` : `color-mix(in srgb, ${rawP.sidebar} 92%, #000000)`,
+      bg1: polarity === 'dark' ? `color-mix(in srgb, ${rawP.bg1} 82%, #000000)` : `color-mix(in srgb, ${rawP.bg1} 91%, #000000)`,
+      bg2: polarity === 'dark' ? `color-mix(in srgb, ${rawP.bg2} 84%, #000000)` : `color-mix(in srgb, ${rawP.bg2} 93%, #000000)`,
+    } : rawP;
+    const v = (name, val) => (val != null && val !== '' ? `  ${name}: ${val};` : '');
+    const sel = `html[data-atk-mode="${polarity}"]:not(#__atk_s),\nhtml[data-atk-mode="${polarity}"]:not(#__atk_s) body:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]):not([data-has-three-layer-browser-hole="true"])`;
+    const tokenLines = [
+      v('--atk-accent', p.accent),
+      v('--atk-accent-deep', p.accentDeep),
+      v('--atk-accent-hover', p.accentHover),
+      v('--atk-accent-link', p.accentLink),
+      v('--atk-accent-soft', p.accentSoft),
+      v('--atk-accent-soft-alpha', p.accentSoftAlpha),
+      v('--atk-bubble', p.bubble),
+      v('--atk-bubble-hi', p.bubbleHi),
+      v('--atk-bg0', p.bg0),
+      v('--atk-bg1', p.bg1),
+      v('--atk-bg2', p.bg2),
+      v('--atk-bg3', p.bg3),
+      v('--atk-bg4', p.bg4),
+      v('--atk-sidebar', p.sidebar),
+      v('--atk-sidebar-active', p.sidebarActive),
+      v('--atk-card', p.card),
+      v('--atk-popover', p.popover),
+      v('--atk-border1', p.border1),
+      v('--atk-border2', p.border2),
+      v('--atk-border3', p.border3),
+      v('--atk-border4', p.border4),
+      v('--atk-text1', p.text1),
+      v('--atk-text2', p.text2),
+      v('--atk-text3', p.text3),
+      v('--atk-text4', p.text4),
+      v('--atk-text5', p.text5),
+      v('--atk-code-block', p.codeBlock),
+      v('--atk-code-banner', p.codeBanner),
+      v('--atk-code-inline', p.codeInline),
+      v('--atk-scrollbar', p.scrollbar),
+      v('--atk-composer-bg', p.composerBg),
+      v('--atk-composer-border', p.composerBorder),
+      v('--atk-composer-bezel', p.composerBezel),
+      v('--atk-composer-bezel-edge', p.composerBezelEdge),
+      v('--atk-composer-highlight', p.composerHighlight),
+      v('--atk-gold', p.gold),
+      v('--atk-chart-cache', p.chartCache),
+      v('--atk-chart-uncached', p.chartUncached),
+      v('--atk-chart-output', p.chartOutput),
+      v('--atk-hm-0', p.hm0),
+      v('--atk-hm-1', p.hm1),
+      v('--atk-hm-2', p.hm2),
+      v('--atk-hm-3', p.hm3),
+      v('--atk-hm-4', p.hm4),
+      v('--atk-hm-5', p.hm5),
+      v('--atk-hm-6', p.hm6),
+      v('--atk-hm-7', p.hm7),
+      theme.workspaceIconOpenSvg ? `  --atk-ws-icon-open: url("data:image/svg+xml,${encodeURIComponent(theme.workspaceIconOpenSvg)}");` : '',
+      theme.workspaceIconClosedSvg ? `  --atk-ws-icon-closed: url("data:image/svg+xml,${encodeURIComponent(theme.workspaceIconClosedSvg)}");` : '',
+    ].filter(Boolean).join('\n');
+    const css = `${sel} {
+  color-scheme: ${polarity} !important;
+${tokenLines}
+
+  /* 兼容 --ncm-* 别名（供云村红等主题 extras.css 直接复用） */
+  --ncm-red: var(--atk-accent);
+  --ncm-red-deep: var(--atk-accent-deep);
+  --ncm-red-hover: var(--atk-accent-hover);
+  --ncm-red-link: var(--atk-accent-link);
+  --ncm-red-think: var(--atk-accent-link);
+  --ncm-red-soft: var(--atk-accent-soft);
+  --ncm-red-soft-alpha: var(--atk-accent-soft-alpha);
+  --ncm-red-bubble: var(--atk-bubble);
+  --ncm-red-bubble-hi: var(--atk-bubble-hi);
+  --bg-layer-0: var(--atk-bg0);
+  --bg-layer-1: var(--atk-bg1);
+  --bg-layer-2: var(--atk-bg2);
+  --bg-layer-3: var(--atk-bg3);
+  --bg-layer-4: var(--atk-bg4);
+  --ncm-sidebar-bg: var(--atk-sidebar);
+  --ncm-sidebar-active: var(--atk-sidebar-active);
+  --ncm-card-bg: var(--atk-card);
+  --ncm-popover-bg: var(--atk-popover);
+  --ncm-border-1: var(--atk-border1);
+  --ncm-border-2: var(--atk-border2);
+  --ncm-border-3: var(--atk-border3);
+  --ncm-border-4: var(--atk-border4);
+  --ncm-text-1: var(--atk-text1);
+  --ncm-text-2: var(--atk-text2);
+  --ncm-text-3: var(--atk-text3);
+  --ncm-text-4: var(--atk-text4);
+  --ncm-text-5: var(--atk-text5);
+  --ncm-code-block-bg: var(--atk-code-block);
+  --ncm-code-banner-bg: var(--atk-code-banner);
+  --ncm-code-inline-bg: var(--atk-code-inline);
+  --ncm-scrollbar: var(--atk-scrollbar);
+  --ncm-composer-bg: var(--atk-composer-bg);
+  --ncm-composer-border: var(--atk-composer-border);
+  --ncm-composer-bezel: var(--atk-composer-bezel);
+  --ncm-composer-bezel-edge: var(--atk-composer-bezel-edge);
+  --ncm-composer-highlight: var(--atk-composer-highlight);
+
+  /* 映射 Antigravity 原生核心变量 */
+  --background: var(--atk-bg0) !important;
+  --body-background: var(--atk-bg0) !important;
+  --content: var(--atk-bg0) !important;
+  --foreground: var(--atk-text1) !important;
+  --vscode-editor-background: var(--atk-bg0) !important;
+  --vscode-foreground: var(--atk-text1) !important;
+  --code-foreground: var(--atk-text1) !important;
+  --shell: var(--atk-sidebar) !important;
+  --sidebar: var(--atk-sidebar) !important;
+  --vscode-sideBar-background: var(--atk-sidebar) !important;
+  --sidebar-secondary: var(--atk-sidebar-active) !important;
+  --sidebar-muted: var(--atk-bg3) !important;
+  --sidebar-border: var(--atk-border1) !important;
+  --card: var(--atk-card) !important;
+  --card-border: var(--atk-border2) !important;
+  --card-edge: var(--atk-border2) !important;
+  --border: var(--atk-border1) !important;
+  --sash-line: var(--atk-border2) !important;
+  --glass: var(--atk-popover) !important;
+  --glass-border: var(--atk-border2) !important;
+  --popover: var(--atk-popover) !important;
+  --popover-foreground: var(--atk-text1) !important;
+  --secondary: var(--atk-bg2) !important;
+  --secondary-foreground: var(--atk-text2) !important;
+  --muted: var(--atk-bg1) !important;
+  --muted-foreground: var(--atk-text4) !important;
+  --placeholder: var(--atk-text5) !important;
+  --primary: var(--atk-accent) !important;
+  --primary-foreground: #FFFFFF !important;
+  --accent: var(--atk-accent) !important;
+  --cta: var(--atk-accent) !important;
+  --cta-foreground: #FFFFFF !important;
+  --link: var(--atk-accent-link) !important;
+  --color-link: var(--atk-accent-link) !important;
+  --onyx-frame: var(--atk-bg3) !important;
+  --onyx-well: var(--atk-bg2) !important;
+  --onyx-raised: var(--atk-card) !important;
+  --onyx-selected: var(--atk-sidebar-active) !important;
+  --onyx-key: var(--atk-bg0) !important;
+}`;
+    themeVarsCssCache.set(cacheKey, css);
+    return css;
+  };
+
+  const ensureStyleTag = (id, cssText) => {
+    const head = document.head || document.documentElement;
+    if (!head) return;
+    let el = document.getElementById(id);
+    if (!cssText) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = markNode(document.createElement('style'));
+      el.id = id;
+      head.appendChild(el);
+    }
+    if (el.textContent !== cssText) el.textContent = cssText;
+  };
+
+  const syncCurtainColor = (theme, polarity) => {
+    if (!IS_TOP_WINDOW) return;
+    if (!theme || !polarity) {
+      lastCurtainHex = '';
+      return;
+    }
+    try {
+      const fn = window.electronNative && window.electronNative.wcvBrowser && window.electronNative.wcvBrowser.setThemeColor;
+      if (typeof fn !== 'function') return;
+      const hex = theme[polarity]?.bg0;
+      if (hex && lastCurtainHex !== hex) {
+        lastCurtainHex = hex;
+        Promise.resolve(fn(hex)).catch(() => {});
+      }
+    } catch {}
+  };
+
+  // 向非 Swarm 的原生 Sidecar iframe 广播私有主题同步协议（避免使用官方 theme-change 触发 2.38.0 /preload.js TypeError）
+  let lastSidecarSig = '';
+  const syncSidecarTheme = (theme, polarity, force = false) => {
+    if (!IS_TOP_WINDOW) return;
+    const iframes = document.querySelectorAll('iframe');
+    if (iframes.length === 0) { lastSidecarSig = ''; return; }
+    const sig = `${theme ? theme.id : ''}|${polarity || 'auto'}|${iframes.length}`;
+    if (!force && sig === lastSidecarSig) return;
+    lastSidecarSig = sig;
+    const p = theme && polarity ? theme[polarity] : null;
+    const payload = {
+      mode: polarity || 'auto',
+      themeId: theme ? theme.id : '',
+      name: theme ? theme.name : '',
+      iconSvg: theme ? (theme.iconSvg || '') : '',
+      iconMotion: theme ? (theme.iconMotion || 'sway') : 'sway',
+      fontFamily: (() => { try { return getComputedStyle(document.body).fontFamily || ''; } catch { return ''; } })(),
+      vars: p ? {
+        bg0: p.bg0, card: p.card, layer3: p.bg3, border1: p.border1, border2: p.border2,
+        text1: p.text1, text2: p.text2, text3: p.text3, text4: p.text4,
+        accent: p.accent, accentDeep: p.accentDeep, gold: p.gold,
+        chartCache: p.chartCache, chartIn: p.chartUncached, chartOut: p.chartOutput,
+        hm0: p.hm0, hm1: p.hm1, hm2: p.hm2, hm3: p.hm3, hm4: p.hm4, hm5: p.hm5, hm6: p.hm6, hm7: p.hm7,
+      } : null,
+    };
+    document.querySelectorAll('iframe').forEach((iframe) => {
+      try {
+        const src = String(iframe.getAttribute('src') || '');
+        if (/^plugin:\/\/swarm--/i.test(src)) return;
+        iframe.contentWindow?.postMessage({ type: 'atk-sidecar-theme', payload }, '*');
+      } catch {}
+    });
+  };
+
+  const syncFeatureAttributes = (settings) => {
+    const html = document.documentElement;
+    if (!html) return;
+    for (const f of FEATURE_META) {
+      html.setAttribute(f.attr, settings[f.key] ? '1' : '0');
+    }
+  };
+
+  // 管理主题专属 extras.js 生命周期（切主题时彻底卸载旧主题的专属 DOM/Observer）
+  const syncThemeExtras = (theme, polarity, settings) => {
+    const wantId = theme && polarity && theme.hasExtras && typeof extrasRegistry[theme.id] === 'function' ? theme.id : null;
+    if (activeExtrasId !== wantId) {
+      if (typeof activeExtrasDispose === 'function') {
+        try { activeExtrasDispose(); } catch {}
+      }
+      activeExtrasDispose = null;
+      activeExtrasId = null;
+      if (wantId) {
+        try {
+          const api = {
+            getSetting: (k) => Boolean(readSettings()[k]),
+            getAmbientDensity: () => {
+              const n = Number(readSettings().ambientDensity);
+              return Number.isFinite(n) ? Math.max(0.5, Math.min(2.0, n)) : 1.0;
+            },
+            getAmbientSpeed: () => {
+              const n = Number(readSettings().ambientSpeed);
+              return Number.isFinite(n) ? Math.max(0.5, Math.min(2.0, n)) : 1.0;
+            },
+            getMode: () => readState().mode,
+            isOfficialHolidayActive: () => document.documentElement?.getAttribute('data-atk-official-holiday') === '1',
+            syncFeatureSettings: () => {
+              const _st = readState();
+              const _cfg = readSettings();
+              const _th = findThemeById(_st.themeId);
+              const _pol = !_th ? null : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
+              syncFeatureAttributes(_cfg);
+              syncComposerDecor(_th, _pol, _cfg);
+            },
+            markNode,
+            IS_TOP_WINDOW,
+            IS_SWARM_FRAME,
+          };
+          const ret = extrasRegistry[wantId](api);
+          activeExtrasDispose = typeof ret === 'function' ? ret : null;
+          activeExtrasId = wantId;
+        } catch (err) {
+          console.warn('[ATK] extras mount failed:', wantId, err);
+        }
+      }
+    }
+    if (activeExtrasId && typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+      try { window.__ATK_EXTRAS_REFRESH__({ ...(settings || {}), __fromApplyAll: true }); } catch {}
+    }
+  };
+
+  // 原生设置页「主题」开关组挂载（将全部已安装主题直接注册进原生主题选择栏）
+  const findNativeToggleGroup = () => {
+    const existing = document.querySelector('[data-slot="toggle-group"][data-atk-theme-toggle-group="1"]');
+    if (existing) return existing;
+    const groups = document.querySelectorAll('[data-slot="toggle-group"]');
+    for (let i = 0; i < groups.length; i += 1) {
+      const g = groups[i];
+      const nativeBtns = Array.from(g.children).filter((ch) => ch.tagName === 'BUTTON' && !ch.hasAttribute('data-atk-theme-btn'));
+      if (nativeBtns.length < 3) continue;
+      let sys = false, lt = false, dk = false;
+      for (const b of nativeBtns) {
+        const d = String(b.querySelector('svg path')?.getAttribute('d') || '');
+        const a = String(b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent || '').trim().toLowerCase();
+        if (d.startsWith('M263.85-140') || a === 'system' || a.includes('跟随系统') || a.includes('系统')) sys = true;
+        if (d.startsWith('M565-395') || a === 'light' || a.includes('浅色') || a.includes('亮色')) lt = true;
+        if (a === 'dark' || a.includes('深色') || a.includes('暗色')) dk = true;
+      }
+      if ((sys && lt) || (lt && dk) || (sys && dk)) {
+        g.setAttribute('data-atk-theme-toggle-group', '1');
+        return g;
+      }
+    }
+    return null;
+  };
+
+  const ensureSettingsButtons = (activeTheme, polarity) => {
+    if (!IS_TOP_WINDOW) return;
+    const group = findNativeToggleGroup();
+    if (!group) return;
+    if (!group.__atk_hooked) {
+      group.__atk_hooked = true;
+      addListener(group, 'click', (ev) => {
+        if (disposed) return;
+        const btn = ev.target?.closest?.('button');
+        if (!btn || !group.contains(btn) || btn.hasAttribute('data-atk-theme-btn')) return;
+        const st = readState();
+        if (st.themeId !== 'native') {
+          writeState({ ...st, themeId: 'native' });
+          setTimeout(() => { if (!disposed) applyAll(); }, 30);
+          setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 180);
+        }
+      }, true);
+    }
+    const sample = group.querySelector('button:not([data-atk-theme-btn])');
+    const baseCls = sample ? sample.className : '';
+    const st = readState();
+    BUNDLE.themes.forEach((t, idx) => {
+      let btn = group.querySelector(`button[data-atk-theme-btn="${t.id}"]`);
+      const isSelected = st.themeId !== 'native' && activeTheme && activeTheme.id === t.id;
+      const label = `${t.name}${t.description ? ' · ' + t.description : ''}`;
+      if (!btn) {
+        btn = markNode(document.createElement('button'));
+        btn.type = 'button';
+        btn.className = baseCls;
+        btn.setAttribute('data-atk-theme-btn', t.id);
+        btn.style.order = String(10 + idx);
+        addListener(btn, 'click', (ev) => {
+          ev.stopPropagation();
+          const cur = readState();
+          writeState({ themeId: t.id, mode: cur.mode });
+          applyAll();
+          setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 60);
+          setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 240);
+        });
+        group.appendChild(btn);
+      }
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+      btn.setAttribute('aria-pressed', String(Boolean(isSelected)));
+      btn.innerHTML = `<span class="shrink-0 flex items-center">${t.iconSvg || ''}</span>`;
+    });
+  };
+
+  // 工具函数
+  const fmtTok = (n) => {
+    const v = Number(n || 0);
+    if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+    if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+    if (v >= 1e4) return `${Math.round(v / 1e3)}k`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
+    return String(v);
+  };
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const fetchStats = async (days) => {
+    try {
+      const r = await fetch(`${BUNDLE.statsUrl}?days=${encodeURIComponent(String(days))}`, { cache: 'no-store' });
+      const d = await r.json();
+      lastStatsPayload = d;
+      return d;
+    } catch (err) {
+      return { ok: false, reason: `无法连接本地统计服务（${err?.message || '未启动'}）` };
+    }
+  };
+
+  let lastLiveData = null;
+  let lastLiveCid = '';
+  let liveCardHideTimer = 0;
+  let liveCardPinned = false;
+  const LS_OFFICIAL_QUOTA_KEY = 'atk_official_quota_cache_v1';
+  let officialQuotaCache = null;
+  let quotaProbing = false;
+  let lastAutoQuotaProbeAt = 0;
+  let officialQuotaStale = false;
+  let lastKnownTurnSig = '';
+
+  try {
+    const rawQ = lsGet(LS_OFFICIAL_QUOTA_KEY);
+    if (rawQ) {
+      const parsedQ = JSON.parse(rawQ);
+      if (parsedQ && typeof parsedQ === 'object') officialQuotaCache = parsedQ;
+    }
+  } catch {}
+
+  const saveOfficialQuota = (snap) => {
+    if (!snap || (!snap.context && (!snap.quotas || snap.quotas.length === 0))) return;
+    officialQuotaCache = {
+      ts: Date.now(),
+      context: snap.context || officialQuotaCache?.context || null,
+      quotas: (snap.quotas && snap.quotas.length > 0) ? snap.quotas : (officialQuotaCache?.quotas || []),
+    };
+    try { lsSet(LS_OFFICIAL_QUOTA_KEY, JSON.stringify(officialQuotaCache)); } catch {}
+  };
+
+  // 定位输入框右下角的官方上下文进度圆环（优先匹配稳定的 data-testid="context-usage-indicator"，严格排除「+ 添加上下文」按钮）
+  const findOfficialContextRingBtn = () => {
+    const composer = document.querySelector('#antigravity\\.agentSidePanelInputBox, [id="antigravity.agentSidePanelInputBox"], .surface-composer');
+    const exactList = Array.from((composer || document).querySelectorAll('[data-testid="context-usage-indicator"]'))
+      .filter((el) => !el.closest?.('[data-atk-owned="1"]'));
+    if (exactList.length > 0) {
+      const visible = exactList.find((el) => { const r = el.getBoundingClientRect?.(); return r && r.width > 0 && r.height > 0; });
+      return visible || exactList[exactList.length - 1];
+    }
+    if (!composer) return null;
+    const candidates = composer.querySelectorAll('button:not([data-atk-owned="1"]), [role="button"]:not([data-atk-owned="1"])');
+    for (let i = 0; i < candidates.length; i += 1) {
+      const b = candidates[i];
+      const tid = String(b.getAttribute('data-testid') || '').toLowerCase();
+      if (tid.includes('send') || tid.includes('cancel') || tid.includes('stop') || tid.includes('voice') || tid.includes('attach')) continue;
+      if (b.classList.contains('agy-send-button') || b.getAttribute('aria-haspopup') === 'menu') continue;
+      const aria = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
+      if (/添加|add\s+context|attach|upload/i.test(aria)) continue;
+      if (/(上下文窗口已使用|context\s*window.*used|usage-indicator)/i.test(`${aria} ${tid}`)) return b;
+    }
+    for (let i = 0; i < candidates.length; i += 1) {
+      const b = candidates[i];
+      const tid = String(b.getAttribute('data-testid') || '').toLowerCase();
+      if (tid.includes('send') || tid.includes('cancel') || tid.includes('stop') || tid.includes('voice') || tid.includes('attach')) continue;
+      if (b.classList.contains('agy-send-button') || b.getAttribute('aria-haspopup') === 'menu') continue;
+      const aria = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
+      if (/添加|add\s+context|attach|upload/i.test(aria)) continue;
+      const txt = String(b.textContent || '').trim();
+      if (txt && !/^\d{1,3}%$/.test(txt)) continue;
+      const circles = b.querySelectorAll('svg circle');
+      if (circles.length >= 2) {
+        let hasRingArc = false;
+        for (let c = 0; c < circles.length; c += 1) {
+          const da = circles[c].getAttribute('stroke-dasharray') || circles[c].style.strokeDasharray || '';
+          const dof = circles[c].getAttribute('stroke-dashoffset') || circles[c].style.strokeDashoffset || '';
+          if (da || dof) { hasRingArc = true; break; }
+        }
+        if (hasRingArc) return b;
+      }
+    }
+    return null;
+  };
+
+  const tagOfficialContextRing = () => {
+    const hasUntaggedPrimary = Boolean(document.querySelector('[data-testid="context-usage-indicator"]:not([data-atk-official-ctx-ring="1"])'));
+    let btn = hasUntaggedPrimary ? null : document.querySelector('button[data-atk-official-ctx-ring="1"]');
+    if (!btn || !btn.isConnected) btn = findOfficialContextRingBtn();
+    document.querySelectorAll('[data-atk-official-ctx-ring="1"]').forEach((el) => {
+      if (el !== btn) el.removeAttribute('data-atk-official-ctx-ring');
+    });
+    if (btn) {
+      btn.setAttribute('data-atk-official-ctx-ring', '1');
+      // 被动同步官方圆环 aria-label 里的精确百分比（零弹窗、零闪烁，保持与官方口径 100% 一致）
+      const aria = String(btn.getAttribute('aria-label') || btn.getAttribute('title') || '');
+      const m = aria.match(/(\d{1,3})%/);
+      if (m) {
+        const pct = Math.max(0, Math.min(100, Number(m[1])));
+        const prevCtx = officialQuotaCache?.context || {};
+        if (prevCtx.pct !== pct) {
+          saveOfficialQuota({ context: { ...prevCtx, pct } });
+        }
+      }
+    }
+    return btn;
+  };
+
+  // 从 Antigravity 原生上下文/用量弹出层 DOM 被动解析精确数据（支持中/英文）
+  const parseOfficialQuotaFromText = (rawText) => {
+    const text = String(rawText || '').replace(/\r/g, '');
+    if (!text) return null;
+    const hasCtx = /上下文窗口|Context\s*Window/i.test(text);
+    const hasQuota = /每周限额|5\s*小时限额|Weekly\s*limit|5[\s-]*hour\s*limit/i.test(text);
+    if (!hasCtx && !hasQuota) return null;
+
+    let context = null;
+    if (hasCtx) {
+      const pctM = text.match(/(\d{1,3})%\s*(?:已使用|used)/i);
+      const tokM = text.match(/([\d.]+[KMB]?)\s*\/\s*([\d.]+[KMB]?)\s*Token/i);
+      const sysM = text.match(/(?:指令与工具|Instructions?\s*(?:&|and)\s*tools?)\s*([\d.]+[KMB]?)/i);
+      const chatM = text.match(/(?:对话|Conversation)\s*([\d.]+[KMB]?)/i);
+      const remM = text.match(/(?:剩余|Remaining)\s*([\d.]+[KMB]?)/i);
+      if (pctM || tokM) {
+        context = {
+          pct: pctM ? Number(pctM[1]) : null,
+          usedText: tokM ? tokM[1] : '',
+          maxText: tokM ? tokM[2] : '',
+          systemTools: sysM ? sysM[1] : '',
+          conversation: chatM ? chatM[1] : '',
+          remaining: remM ? remM[1] : '',
+        };
+      }
+    }
+
+    const quotas = [];
+    if (hasQuota) {
+      const lines = text.split('\n').map((s) => s.trim()).filter(Boolean);
+      let curGroup = null;
+      let curItem = null;
+      const pushCurItem = () => {
+        if (curGroup && curItem && curItem.pct != null) {
+          curGroup.items.push(curItem);
+        }
+        curItem = null;
+      };
+      for (let i = 0; i < lines.length; i += 1) {
+        const ln = lines[i];
+        if (/^(?:Gemini|Claude|GPT|OpenAI)/i.test(ln) && !/%/.test(ln)) {
+          pushCurItem();
+          curGroup = { group: ln, items: [] };
+          quotas.push(curGroup);
+          continue;
+        }
+        if (/^(?:每周限额|Weekly\s*limit|5\s*小时限额|5[\s-]*hour\s*limit)/i.test(ln)) {
+          pushCurItem();
+          if (!curGroup) {
+            curGroup = { group: '模型额度', items: [] };
+            quotas.push(curGroup);
+          }
+          const lbl = /每周|Weekly/i.test(ln) ? '每周限额' : '5 小时限额';
+          const inlinePct = ln.match(/(\d{1,3})%/);
+          curItem = { label: lbl, resetText: '', pct: inlinePct ? Number(inlinePct[1]) : null };
+          continue;
+        }
+        if (curItem) {
+          const pctMatch = ln.match(/(\d{1,3})%\s*(?:可用|available)?/i);
+          if (pctMatch && curItem.pct == null) {
+            curItem.pct = Number(pctMatch[1]);
+            continue;
+          }
+          if (/重置|reset/i.test(ln) && !curItem.resetText) {
+            curItem.resetText = ln;
+            continue;
+          }
+        }
+      }
+      pushCurItem();
+    }
+    const cleanQuotas = quotas.filter((g) => g.items.length > 0);
+    if (!context && cleanQuotas.length === 0) return null;
+    return { context, quotas: cleanQuotas };
+  };
+
+  const scanVisibleOfficialPopovers = () => {
+    const pops = document.querySelectorAll('[data-radix-popper-content-wrapper], [data-slot="popover-content"], [role="dialog"], [role="tooltip"]');
+    for (let i = 0; i < pops.length; i += 1) {
+      const p = pops[i];
+      if (p.hasAttribute('data-atk-owned') || p.closest?.('[data-atk-owned="1"]')) continue;
+      const parsed = parseOfficialQuotaFromText(p.innerText || p.textContent || '');
+      if (parsed) {
+        saveOfficialQuota(parsed);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 静默同步官方额度与上下文细分（悬停即自动触发，多段轮询等待官方原生弹层就绪后立即关闭，零闪屏）
+  const probeOfficialQuotaSilently = (opts = false) => {
+    if (disposed || quotaProbing || !IS_TOP_WINDOW) return Promise.resolve(false);
+    const force = opts === true || Boolean(opts && opts.force);
+    const maxAgeMs = (opts && typeof opts === 'object' && Number.isFinite(opts.maxAgeMs)) ? opts.maxAgeMs : 4000;
+    const now = Date.now();
+    const hasQuotas = Boolean(officialQuotaCache && Array.isArray(officialQuotaCache.quotas) && officialQuotaCache.quotas.length > 0);
+    if (!force && !officialQuotaStale && hasQuotas && (now - (officialQuotaCache.ts || 0)) < maxAgeMs) {
+      return Promise.resolve(true);
+    }
+    if (!force && (now - lastAutoQuotaProbeAt) < 2500) {
+      return Promise.resolve(hasQuotas);
+    }
+    const btn = tagOfficialContextRing();
+    if (!btn) return Promise.resolve(false);
+    quotaProbing = true;
+    lastAutoQuotaProbeAt = now;
+    const prevQuotaSig = JSON.stringify(officialQuotaCache?.quotas || []);
+    const html = document.documentElement;
+    const wasHiddenAttr = html?.getAttribute('data-atk-merge-ctx-ring');
+    return new Promise((resolve) => {
+      try {
+        if (html) {
+          html.setAttribute('data-atk-quota-probing', '1');
+          if (wasHiddenAttr === '1') { btn.style.setProperty('display', 'inline-flex', 'important'); btn.style.setProperty('opacity', '0', 'important'); }
+        }
+        btn.click();
+      } catch {}
+      let finished = false;
+      const finish = (ok) => {
+        if (finished) return;
+        finished = true;
+        if (ok) officialQuotaStale = false;
+        try { btn.click(); } catch {}
+        setTimeout(() => {
+          try {
+            btn.style.removeProperty('display');
+            btn.style.removeProperty('opacity');
+            if (html) html.removeAttribute('data-atk-quota-probing');
+          } catch {}
+          quotaProbing = false;
+          resolve(ok);
+        }, 45);
+      };
+      // 多段轮询（120ms / 280ms / 460ms），既能秒读已就绪弹层，也能等官方异步更新完再读
+      setTimeout(() => {
+        if (disposed) { finish(false); return; }
+        const ok1 = scanVisibleOfficialPopovers();
+        const sig1 = JSON.stringify(officialQuotaCache?.quotas || []);
+        if (ok1 && officialQuotaCache?.quotas?.length > 0 && (!officialQuotaStale || sig1 !== prevQuotaSig)) {
+          finish(true);
+          return;
+        }
+        setTimeout(() => {
+          if (disposed) { finish(false); return; }
+          const ok2 = scanVisibleOfficialPopovers();
+          const sig2 = JSON.stringify(officialQuotaCache?.quotas || []);
+          if (ok2 && officialQuotaCache?.quotas?.length > 0 && (!officialQuotaStale || sig2 !== prevQuotaSig)) {
+            finish(true);
+            return;
+          }
+          setTimeout(() => {
+            if (disposed) { finish(false); return; }
+            const ok3 = scanVisibleOfficialPopovers();
+            finish(Boolean(ok1 || ok2 || ok3));
+          }, 180);
+        }, 160);
+      }, 120);
+    });
+  };
+
+  const getCurrentConversationId = () => {
+    try {
+      const m = String(window.location.pathname || '').match(/\/c\/([0-9a-f-]{36})/i);
+      return m ? m[1] : '';
+    } catch { return ''; }
+  };
+
+  const fetchLive = async () => {
+    const cid = getCurrentConversationId();
+    if (!cid) {
+      const empty = { ok: true, hasSession: false };
+      lastLiveData = empty;
+      return empty;
+    }
+    try {
+      const r = await fetch(`${BUNDLE.liveUrl}?cid=${encodeURIComponent(cid)}`, { cache: 'no-store' });
+      const d = await r.json();
+      if (disposed || getCurrentConversationId() !== cid) return null;
+      if (d && d.ok) lastLiveData = d;
+      return d;
+    } catch { return null; }
+  };
+
+  // ==========================================================================
+  // 律动统计看板 Modal
+  // ==========================================================================
+  const closeStatsModal = () => {
+    const el = document.getElementById('atk-stats-backdrop');
+    if (el) el.remove();
+  };
+
+  const exportCsv = () => {
+    if (!lastStatsPayload || !Array.isArray(lastStatsPayload.daily)) return;
+    const lines = ['Date,UncachedInput,CacheRead,Output,Total,Calls'];
+    for (const d of lastStatsPayload.daily) lines.push([d.date, d.inTok, d.cacheRead, d.outTok, d.totalTokens, d.calls].join(','));
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `antigravity-usage-stats-${lastStatsPayload.todayStr || 'export'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  };
+
+  const renderStatsModal = (modal, data, loading) => {
+    const ranges = [{ k: 7, l: '近 7 天' }, { k: 30, l: '近 30 天' }, { k: 90, l: '近 90 天' }, { k: 'all', l: '全部' }]
+      .map((r) => `<button type="button" class="atk-sm-pill" data-atk-days="${r.k}" data-active="${String(statsDays) === String(r.k) ? '1' : '0'}">${r.l}</button>`)
+      .join('');
+
+    let body = '';
+    if (loading) body = '<div class="atk-sm-empty">正在离线读取本地会话数据库…</div>';
+    else if (!data || !data.ok) body = `<div class="atk-sm-empty">${esc(data?.reason || '暂无数据')}</div>`;
+    else {
+      const s = data.summary || {};
+      const hm = data.heatmap || [];
+      const hmMax = Math.max(1, ...hm.map((x) => x.totalTokens || 0));
+      const firstD = hm.length ? new Date(hm[0].date + 'T00:00:00') : new Date();
+      const leadPad = (firstD.getDay() + 6) % 7;
+      const paddedHm = Array(leadPad).fill(null).concat(hm);
+      const weeks = [];
+      for (let wi = 0; wi < paddedHm.length; wi += 7) {
+        const col = paddedHm.slice(wi, wi + 7);
+        while (col.length < 7) col.push(null);
+        weeks.push(col);
+      }
+      let lastMo = '';
+      const hmCells = `<div class="atk-hm-scroll"><div class="atk-hm-cal"><div class="atk-hm-days"><span></span><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div><div class="atk-hm-weeks">${weeks.map((col) => {
+        let moLbl = '';
+        const fr = col.find(Boolean);
+        if (fr) { const m = fr.date.slice(5, 7); if (m !== lastMo) { lastMo = m; moLbl = Number(m) + '月'; } }
+        return `<div class="atk-hm-col"><div class="atk-hm-m">${moLbl}</div>${col.map((x) => {
+          if (!x) return '<div class="atk-hm-c pad"></div>';
+          const r = x.totalTokens > 0 ? x.totalTokens / hmMax : 0;
+          const lv = r <= 0 ? 0 : r < 0.14 ? 1 : r < 0.28 ? 2 : r < 0.44 ? 3 : r < 0.62 ? 4 : r < 0.78 ? 5 : r < 0.92 ? 6 : 7;
+          return `<div class="atk-hm-c" style="background:var(--atk-hm-${lv})" title="${esc(`${x.date} · ${fmtTok(x.totalTokens)} Tokens · ${x.calls} 次`)}"></div>`;
+        }).join('')}</div>`;
+      }).join('')}</div></div></div>`;
+
+      const daily = (data.daily || []).slice(-15);
+      const dMax = Math.max(1, ...daily.map((d) => d.totalTokens || 0));
+      const trend = daily.length === 0 ? '<div class="atk-sm-empty">暂无记录</div>' : `<div class="atk-trend">${daily.map((d) => {
+        const pct = Math.max(4, Math.round((d.totalTokens / dMax) * 100));
+        const cH = d.totalTokens > 0 ? Math.round((d.cacheRead / d.totalTokens) * 100) : 0;
+        const iH = d.totalTokens > 0 ? Math.round((d.inTok / d.totalTokens) * 100) : 0;
+        const oH = Math.max(0, 100 - cH - iH);
+        const tip = `${d.date}\n总计: ${fmtTok(d.totalTokens)} (${d.calls} 次)\n缓存: ${fmtTok(d.cacheRead)} · 净入: ${fmtTok(d.inTok)} · 输出: ${fmtTok(d.outTok)}`;
+        return `<div class="atk-tcol" title="${esc(tip)}"><div class="atk-tstack" style="height:${pct}%"><div style="height:${oH}%;background:var(--atk-chart-output)"></div><div style="height:${iH}%;background:var(--atk-chart-uncached)"></div><div style="height:${cH}%;background:var(--atk-chart-cache)"></div></div></div>`;
+      }).join('')}</div><div class="atk-trend-x">${daily.map((d) => `<span class="atk-tx-lbl">${d.date.slice(5)}</span>`).join('')}</div>`;
+
+      const models = (data.models || []).slice(0, 12);
+      const mMax = Math.max(1, ...models.map((m) => m.totalTokens || 0));
+      const mHtml = models.length === 0 ? '<div class="atk-sm-empty">暂无模型记录</div>' : `<div class="atk-m-list">${models.map((m) => {
+        const pct = Math.max(3, Math.round((m.totalTokens / mMax) * 100));
+        const sumP = Math.max(1, (m.cacheRead || 0) + (m.inTok || 0) + (m.outTok || 0));
+        const pCR = Math.round(((m.cacheRead || 0) / sumP) * 100);
+        const pIn = Math.round(((m.inTok || 0) / sumP) * 100);
+        const pOut = Math.max(0, 100 - pCR - pIn);
+        return `<div class="atk-m-row"><div class="atk-m-top"><span class="atk-m-name">${esc(m.model)}</span><span class="atk-m-meta">${fmtTok(m.totalTokens)} · ${m.calls} 次</span></div><div class="atk-m-track"><div class="atk-m-fill" style="width:${pct}%"><span style="width:${pCR}%;background:var(--atk-chart-cache);border-radius:999px 0 0 999px"></span><span style="width:${pIn}%;background:var(--atk-chart-uncached)"></span><span style="width:${pOut}%;background:var(--atk-chart-output);border-radius:0 999px 999px 0"></span></div></div></div>`;
+      }).join('')}</div>`;
+
+      body = `
+        <div class="atk-sm-kpis">
+          <div class="atk-kpi"><div class="atk-kpi-l">总 Token 消耗</div><div class="atk-kpi-v atk-kpi-v--accent">${fmtTok(s.totalTokens)}</div><div class="atk-kpi-s">净入 ${fmtTok(s.inTok)} · 输出 ${fmtTok(s.outTok)}</div></div>
+          <div class="atk-kpi"><div class="atk-kpi-l">缓存命中率</div><div class="atk-kpi-v atk-kpi-v--gold">${s.cacheHitRate || 0}%</div><div class="atk-kpi-s">命中 ${fmtTok(s.cacheRead)}</div></div>
+          <div class="atk-kpi"><div class="atk-kpi-l">总调用次数</div><div class="atk-kpi-v">${(s.calls || 0).toLocaleString('en-US')}</div><div class="atk-kpi-s">${s.sessions || 0} 会话 · 今日 ${s.todayCalls || 0} 次</div></div>
+          <div class="atk-kpi"><div class="atk-kpi-l">日均消耗</div><div class="atk-kpi-v">${fmtTok(s.avgPerDay)}</div><div class="atk-kpi-s">活跃 ${s.activeDays || 0} 天 · 今日 ${fmtTok(s.todayTokens)}</div></div>
+        </div>
+        <div class="atk-sm-sec"><div class="atk-sm-sec-h"><span>90 天活跃热力图</span><span class="atk-sm-legend">少 <i class="atk-sm-dot" style="background:var(--atk-hm-1)"></i><i class="atk-sm-dot" style="background:var(--atk-hm-4)"></i><i class="atk-sm-dot" style="background:var(--atk-hm-7)"></i> 多</span></div>${hmCells}</div>
+        <div class="atk-sm-sec"><div class="atk-sm-sec-h"><span>每日 Token 趋势</span><span class="atk-sm-legend"><span><i class="atk-sm-dot" style="background:var(--atk-chart-cache)"></i>缓存</span><span><i class="atk-sm-dot" style="background:var(--atk-chart-uncached)"></i>净入</span><span><i class="atk-sm-dot" style="background:var(--atk-chart-output)"></i>输出</span></span></div>${trend}</div>
+        <div class="atk-sm-sec"><div class="atk-sm-sec-h"><span>模型消耗排行</span></div>${mHtml}</div>`;
+    }
+
+    modal.innerHTML = `
+      <div class="atk-sm-header">
+        <div><div class="atk-sm-title">用量统计看板</div><div class="atk-sm-sub">离线被动读取本地 SQLite · 零网络请求 · Ctrl+Shift+M</div></div>
+        <div class="atk-sm-controls">${ranges}<button type="button" class="atk-sm-pill" data-atk-act="csv">导出 CSV</button><button type="button" class="atk-sm-pill" data-atk-act="ref">刷新</button><button type="button" class="atk-sm-pill" data-atk-act="cls">关闭</button></div>
+      </div>${body}`;
+
+    modal.querySelectorAll('[data-atk-days]').forEach((b) => {
+      b.onclick = () => { statsDays = b.getAttribute('data-atk-days') === 'all' ? 'all' : Number(b.getAttribute('data-atk-days')); loadModal(modal); };
+    });
+    modal.querySelector('[data-atk-act="csv"]').onclick = exportCsv;
+    modal.querySelector('[data-atk-act="ref"]').onclick = () => loadModal(modal);
+    modal.querySelector('[data-atk-act="cls"]').onclick = closeStatsModal;
+  };
+
+  const loadModal = async (modal) => {
+    renderStatsModal(modal, null, true);
+    const data = await fetchStats(statsDays);
+    if (modal.isConnected) renderStatsModal(modal, data, false);
+  };
+
+  const openStatsModal = () => {
+    if (disposed || !IS_TOP_WINDOW || !document.body) return;
+    if (!readSettings().rhythmStats) return;
+    closeStatsModal();
+    const bd = markNode(document.createElement('div'));
+    bd.id = 'atk-stats-backdrop';
+    bd.className = 'atk-stats-backdrop';
+    const modal = markNode(document.createElement('div'));
+    modal.id = 'atk-stats-modal';
+    modal.className = 'atk-stats-modal';
+    bd.appendChild(modal);
+    bd.onclick = (e) => { if (e.target === bd) closeStatsModal(); };
+    document.body.appendChild(bd);
+    loadModal(modal);
+  };
+
+  // ==========================================================================
+  // 右下角快捷控制胶囊 + 实时速度遥测胶囊 + 细粒度功能开关弹层
+  // ==========================================================================
+  // 将主题选择（全部已安装皮肤 + 4 态极性 + 9 项细粒度功能开关 + 律动统计入口）直接嵌进 Antigravity 系统设置页
+  const ensureSettingsPanel = (force = true) => {
+    if (disposed || !IS_TOP_WINDOW) return;
+    const group = findNativeToggleGroup();
+    if (!group) return;
+    const hostCard = group.closest?.('.agy-card') || group.parentElement?.parentElement || group.parentElement;
+    if (!hostCard) return;
+
+    let panel = hostCard.querySelector('#atk-settings-panel');
+    if (panel && !force) return;
+    if (panel && panel.__atkBuilt) {
+      const st = readState();
+      const cfg = readSettings();
+      const activeTheme = findThemeById(st.themeId);
+      const isNative = st.themeId === 'native' || !activeTheme;
+      const activeLabel = isNative ? '官方原版' : activeTheme.name;
+      const verEl = panel.querySelector('.atk-sp-ver');
+      if (verEl) verEl.textContent = `${activeLabel} · v1.0.0`;
+      const iconEl = panel.querySelector('[data-atk-sp-icon="1"]');
+      if (iconEl) iconEl.innerHTML = (!isNative && activeTheme && activeTheme.iconSvg) ? activeTheme.iconSvg : PALETTE_ICON_SVG;
+      panel.querySelectorAll('[data-atk-pick-mode]').forEach((b) => {
+        b.setAttribute('data-active', !isNative && st.mode === b.getAttribute('data-atk-pick-mode') ? '1' : '0');
+      });
+      panel.querySelectorAll('[data-atk-feat]').forEach((b) => {
+        const k = b.getAttribute('data-atk-feat');
+        b.setAttribute('aria-checked', cfg[k] ? 'true' : 'false');
+      });
+      panel.querySelectorAll('[data-atk-range]').forEach((inp) => {
+        const k = inp.getAttribute('data-atk-range');
+        const v = Number(cfg[k] || 1).toFixed(2);
+        if (inp.value !== v) inp.value = v;
+        const valEl = panel.querySelector(`[data-atk-range-val="${k}"]`);
+        if (valEl) valEl.textContent = `${v}×`;
+      });
+      const statsBtn = panel.querySelector('[data-atk-open-stats="1"]');
+      if (statsBtn) statsBtn.style.display = cfg.rhythmStats ? '' : 'none';
+      return;
+    }
+    if (!panel) {
+      panel = markNode(document.createElement('div'));
+      panel.id = 'atk-settings-panel';
+      panel.className = 'atk-settings-panel';
+      hostCard.appendChild(panel);
+    }
+
+    const st = readState();
+    const cfg = readSettings();
+
+    const activeTheme = findThemeById(st.themeId);
+    const isNative = st.themeId === 'native' || !activeTheme;
+    const activeLabel = isNative ? '官方原版' : activeTheme.name;
+    const modeBtns = [
+      { k: 'light', l: '浅色' }, { k: 'dark', l: '暗色' }, { k: 'auto', l: '跟随系统' },
+    ].map((m) =>
+      `<button type="button" class="atk-qp-mode-btn" data-atk-pick-mode="${m.k}" data-active="${!isNative && st.mode === m.k ? '1' : '0'}">${m.l}</button>`
+    ).join('');
+
+    const switchesHtml = FEATURE_GROUPS.map((grp) => {
+      const items = FEATURE_META.filter((f) => f.group === grp.id);
+      if (items.length === 0) return '';
+      return `<div class="atk-qp-group-title">${grp.title}</div>` + items.map((f) =>
+        `<div class="atk-qp-row"><span>${f.label}</span><button type="button" class="atk-qp-switch" data-atk-feat="${f.key}" role="switch" aria-checked="${cfg[f.key] ? 'true' : 'false'}" aria-label="${f.label}"></button></div>`
+      ).join('');
+    }).join('');
+
+    const titleIcon = (!isNative && activeTheme && activeTheme.iconSvg) ? activeTheme.iconSvg : PALETTE_ICON_SVG;
+    const statsEntry = `<button type="button" class="atk-qp-stats-btn" data-atk-open-stats="1" style="${cfg.rhythmStats ? '' : 'display:none'}"><span style="display:inline-flex;align-items:center;gap:6px">${STATS_ICON_SVG}<span>打开用量统计看板（Ctrl+Shift+M）</span></span><span id="atk-sp-today" style="font-size:11px;opacity:.85;">查看 →</span></button>`;
+
+    panel.innerHTML = `
+      <div class="atk-sp-head">
+        <span class="atk-sp-title"><span class="atk-title-icon" data-atk-sp-icon="1">${titleIcon}</span><span>Theme Kit 按需功能开关</span></span>
+        <span class="atk-sp-ver">${esc(activeLabel)} · v1.0.0</span>
+      </div>
+      <div class="atk-sp-mode-row">
+        <span>当前主题明暗模式（皮肤请在上方「主题」栏直接点选）</span>
+        <div class="atk-qp-mode-grid">${modeBtns}</div>
+      </div>
+      <div class="atk-sp-sliders">
+        <div class="atk-sp-slider-item">
+          <span>粒子密度</span>
+          <div class="atk-sp-range-wrap">
+            <input type="range" class="atk-sp-range" data-atk-range="ambientDensity" min="0.5" max="2.0" step="0.25" value="${Number(cfg.ambientDensity || 1).toFixed(2)}" aria-label="粒子密度" />
+            <span class="atk-sp-range-val" data-atk-range-val="ambientDensity">${Number(cfg.ambientDensity || 1).toFixed(2)}×</span>
+          </div>
+        </div>
+        <div class="atk-sp-slider-item">
+          <span>飘落速度</span>
+          <div class="atk-sp-range-wrap">
+            <input type="range" class="atk-sp-range" data-atk-range="ambientSpeed" min="0.5" max="2.0" step="0.25" value="${Number(cfg.ambientSpeed || 1).toFixed(2)}" aria-label="飘落速度" />
+            <span class="atk-sp-range-val" data-atk-range-val="ambientSpeed">${Number(cfg.ambientSpeed || 1).toFixed(2)}×</span>
+          </div>
+        </div>
+      </div>
+      <div class="atk-qp-switches">${switchesHtml}</div>
+      ${statsEntry}
+    `;
+
+    panel.querySelectorAll('[data-atk-pick-mode]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const cur = readState();
+        const nextThemeId = cur.themeId === 'native' ? (BUNDLE.themes[0]?.id || 'netease-red') : cur.themeId;
+        writeState({ themeId: nextThemeId, mode: b.getAttribute('data-atk-pick-mode') });
+        applyAll();
+        setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 60);
+        setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 240);
+      };
+    });
+
+    panel.querySelectorAll('[data-atk-range]').forEach((inp) => {
+      inp.oninput = (e) => {
+        e.stopPropagation();
+        const key = inp.getAttribute('data-atk-range');
+        const val = Math.max(0.5, Math.min(2.0, Number(inp.value) || 1.0));
+        const valEl = panel.querySelector(`[data-atk-range-val="${key}"]`);
+        if (valEl) valEl.textContent = `${val.toFixed(2)}×`;
+        const nextCfg = { ...readSettings(), [key]: val };
+        writeSettings(nextCfg);
+        if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+          try { window.__ATK_EXTRAS_REFRESH__(nextCfg); } catch {}
+        }
+      };
+    });
+
+    panel.querySelectorAll('[data-atk-feat]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const k = b.getAttribute('data-atk-feat');
+        const curCfg = readSettings();
+        const nextCfg = { ...curCfg, [k]: !curCfg[k] };
+        writeSettings(nextCfg);
+        applyAll();
+      };
+    });
+
+    const statsBtn = panel.querySelector('[data-atk-open-stats="1"]');
+    if (statsBtn) {
+      statsBtn.onclick = (e) => { e.stopPropagation(); openStatsModal(); };
+      fetchStats(7).then((d) => {
+        const el = panel.querySelector('#atk-sp-today');
+        if (el && d?.ok && d.summary) el.textContent = `今日 ${fmtTok(d.summary.todayTokens)} · ${d.summary.todayCalls}次`;
+      });
+    }
+    panel.__atkBuilt = true;
+  };
+
+  const fmtCtxCeiling = (n) => (n >= 1e6 ? `${Number((n / 1e6).toFixed(1))}M` : `${Math.round(n / 1e3)}k`);
+
+  const clearLiveCardState = () => {
+    const card = document.getElementById('atk-live-card');
+    if (card) card.remove();
+    if (document.documentElement) document.documentElement.removeAttribute('data-atk-live-card-open');
+  };
+
+  const removeLiveCard = () => {
+    liveCardPinned = false;
+    if (liveCardHideTimer) { clearTimeout(liveCardHideTimer); liveCardHideTimer = 0; }
+    clearLiveCardState();
+  };
+
+  const scheduleHideLiveCard = () => {
+    if (liveCardPinned) return;
+    if (liveCardHideTimer) clearTimeout(liveCardHideTimer);
+    liveCardHideTimer = setTimeout(() => {
+      liveCardHideTimer = 0;
+      if (liveCardPinned) return;
+      clearLiveCardState();
+    }, 140);
+  };
+
+  const positionLiveCard = (card) => {
+    const bar = document.getElementById('atk-dock-bar');
+    if (!bar || !card) return;
+    const r = bar.getBoundingClientRect();
+    const maxW = Math.max(260, window.innerWidth - 20);
+    const cardW = Math.min(maxW, Math.round(r.width));
+    const leftPx = Math.max(10, Math.min(window.innerWidth - cardW - 10, Math.round(r.left + (r.width - cardW) / 2)));
+    card.style.width = `${cardW}px`;
+    card.style.left = `${leftPx}px`;
+    card.style.bottom = `${Math.max(36, Math.round(window.innerHeight - r.top + 8))}px`;
+  };
+
+  const renderLiveCardHtml = (d, themeIconSvg) => {
+    const cardIcon = `<span class="atk-title-icon">${themeIconSvg || PALETTE_ICON_SVG}</span>`;
+    if (!d || !d.ok || !d.hasSession) {
+      return `<div class="atk-lc-head"><span class="atk-lc-title">${cardIcon}<span>当前轮次</span></span><span class="atk-lc-meta">待机中</span></div><div style="padding:10px 0;text-align:center;color:var(--atk-text4)">${d && d.sqliteAvailable === false ? "当前 Node 版本不支持内置 SQLite（需 Node 22.13+）" : "新建对话尚未产生遥测数据，发送首条消息后自动更新"}</div>`;
+    }
+    const t = d.turn || {};
+    const fmtInt = (v) => Number(v || 0).toLocaleString('en-US');
+    const isStreaming = document.documentElement?.getAttribute('data-ncm-streaming') === '1';
+    const turnCacheVal = Number(t.cacheRate || 0);
+    const turnCacheStr = turnCacheVal.toFixed(2);
+    const sessCacheStr = Number(d.cacheHitRate || 0).toFixed(2);
+    return `
+      <div class="atk-lc-head">
+        <span class="atk-lc-title">${cardIcon}<span>当前轮次</span>${isStreaming ? '<span class="atk-lc-streaming">生成中</span>' : ''}</span>
+        <span class="atk-lc-meta">第${d.turns}轮 总${d.calls}步 共耗时${d.totalDurSec}s</span>
+      </div>
+      <div class="atk-lc-row">
+        <span class="atk-lc-lbl">生成速度</span>
+        <span class="atk-lc-val">流式 ${t.streamSpeedTps || 0} tok/s <span class="atk-lc-sep">|</span> 端到端 ${t.e2eSpeedTps || 0} tok/s</span>
+      </div>
+      <div class="atk-lc-row">
+        <span class="atk-lc-lbl">响应耗时</span>
+        <span class="atk-lc-val">TTFT ${t.ttftSec || 0}s <span class="atk-lc-sep">|</span> 流式 ${t.streamSec || 0}s <span class="atk-lc-sep">|</span> 总计 ${d.totalDurSec}s</span>
+      </div>
+      <div class="atk-lc-row">
+        <span class="atk-lc-lbl">本轮净增</span>
+        <span class="atk-lc-val">+${fmtTok(t.netNewTok)} <span class="atk-lc-badge${turnCacheVal < 50 ? ' atk-lc-badge--low' : ''}">缓存率 ${turnCacheStr}%</span></span>
+      </div>
+      <div class="atk-lc-row">
+        <span class="atk-lc-lbl">输出比例</span>
+        <span class="atk-lc-ratio">
+          <span style="color:var(--atk-accent)">思考链 ${t.thinkPct || 0}%</span>
+          <span class="atk-lc-ratio-bar"><span class="atk-lc-ratio-think" style="width:${t.thinkPct || 0}%"></span></span>
+          <span style="color:var(--atk-gold)">正文/工具 ${t.respPct ?? 100}%</span>
+        </span>
+      </div>
+      <div class="atk-lc-divider"></div>
+      <div class="atk-lc-total-row">
+        <span>Token 用量</span>
+        <span>${fmtInt(d.totalTokens)} tok</span>
+      </div>
+      <div class="atk-lc-row"><span class="atk-lc-lbl">缓存命中</span><span class="atk-lc-gold">${sessCacheStr}%</span></div>
+      <div class="atk-lc-row"><span class="atk-lc-lbl">未缓存输入</span><span class="atk-lc-val">${fmtInt(d.totalIn)} tok</span></div>
+      <div class="atk-lc-row"><span class="atk-lc-lbl">缓存读取</span><span class="atk-lc-val">${fmtInt(d.totalCache)} tok</span></div>
+      <div class="atk-lc-row"><span class="atk-lc-lbl">输出</span><span class="atk-lc-val">${fmtInt(d.totalOut)} tok</span></div>
+      ${(() => {
+        const cfg = readSettings();
+        if (!cfg.capsuleQuotaInfo) return '';
+        const qList = officialQuotaCache?.quotas || [];
+        const renderQuotaRing = (pct) => {
+          const p = Math.max(0, Math.min(100, Number(pct || 0)));
+          const c = 47.12;
+          const off = (c * (1 - p / 100)).toFixed(2);
+          const col = p < 20 ? 'var(--atk-accent-deep, #C20C0C)' : (p < 50 ? 'var(--atk-gold, #B87014)' : 'var(--atk-accent, var(--primary, #1A73E8))');
+          return `<svg viewBox="0 0 20 20" width="15" height="15"><circle cx="10" cy="10" r="7.5" fill="none" stroke="var(--atk-bg3, var(--muted, rgba(128,128,128,0.2)))" stroke-width="2.2"/><circle cx="10" cy="10" r="7.5" fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${off}" transform="rotate(-90 10 10)"/></svg>`;
+        };
+        const bodyHtml = qList.length > 0
+          ? `<div class="atk-lc-quota-grid">${qList.slice(0, 4).map((g) => `
+              <div class="atk-lc-quota-card">
+                <div class="atk-lc-quota-group">${esc(g.group)}</div>
+                ${g.items.slice(0, 3).map((it) => `
+                  <div class="atk-lc-quota-item">
+                    <div class="atk-lc-quota-l">
+                      <span class="atk-lc-quota-k">${esc(it.label)}</span>
+                      <span class="atk-lc-quota-reset">${esc(it.resetText || (it.pct >= 100 ? '满额可用' : '实时可用'))}</span>
+                    </div>
+                    <div class="atk-lc-quota-r">
+                      <span>${it.pct}%</span>
+                      ${renderQuotaRing(it.pct)}
+                    </div>
+                  </div>`).join('')}
+              </div>`).join('')}</div>`
+          : `<div class="atk-lc-quota-empty">${quotaProbing ? '正在自动读取官方实时额度…' : '悬停查看将自动同步官方额度'}</div>`;
+        const ageSec = officialQuotaCache?.ts ? Math.max(0, Math.round((Date.now() - officialQuotaCache.ts) / 1000)) : -1;
+        const syncLabel = quotaProbing
+          ? '更新中…'
+          : (ageSec < 0 ? '自动同步' : (ageSec < 15 ? '刚刚更新' : (ageSec < 60 ? `${ageSec}秒前` : `${Math.floor(ageSec / 60)}分钟前`)));
+        return `
+          <div class="atk-lc-quota">
+            <div class="atk-lc-quota-head">
+              <span class="atk-lc-quota-title">模型额度</span>
+              <button type="button" class="atk-lc-quota-sync" data-atk-sync-quota="1" title="悬停自动刷新，点击可立即重读">${syncLabel}</button>
+            </div>
+            ${bodyHtml}
+          </div>`;
+      })()}
+      ${(() => {
+        const cfg = readSettings();
+        const oCtx = cfg.mergeContextRing ? officialQuotaCache?.context : null;
+        const pctVal = oCtx && Number.isFinite(oCtx.pct) ? oCtx.pct : Number(d.ctxPct || 0);
+        const pctClamped = Math.max(0, Math.min(100, pctVal));
+        const ctxText = oCtx && oCtx.usedText && oCtx.maxText
+          ? `${esc(oCtx.usedText)} / ${esc(oCtx.maxText)} (${pctVal}%)`
+          : `${fmtTok(d.ctxTok)}/${fmtCtxCeiling(d.maxCtx)} (${pctVal}%)`;
+        const breakdownHtml = oCtx && (oCtx.systemTools || oCtx.conversation || oCtx.remaining)
+          ? `<div class="atk-lc-ctx-breakdown">
+              ${oCtx.systemTools ? `<span><i class="atk-lc-ctx-dot" style="background:var(--atk-accent-deep, var(--primary, #1557B0))"></i>指令与工具 ${esc(oCtx.systemTools)}</span>` : ''}
+              ${oCtx.conversation ? `<span><i class="atk-lc-ctx-dot" style="background:var(--atk-accent, var(--primary, #1A73E8))"></i>对话 ${esc(oCtx.conversation)}</span>` : ''}
+              ${oCtx.remaining ? `<span><i class="atk-lc-ctx-dot" style="background:var(--atk-bg3, var(--muted, rgba(128,128,128,0.28)))"></i>剩余 ${esc(oCtx.remaining)}</span>` : ''}
+            </div>`
+          : '';
+        return `
+          <div class="atk-lc-foot">
+            <div class="atk-lc-foot-top">
+              <span class="atk-lc-ctx">
+                <span class="atk-lc-ctx-track"><span class="atk-lc-ctx-fill" style="width:${pctClamped}%"></span></span>
+                <span class="atk-lc-gold">${ctxText}</span>
+              </span>
+              <span class="atk-lc-meta">${d.turns} 轮 / ${d.calls} 步 · 均速 ${d.avgSpeedTps} tok/s</span>
+            </div>
+            ${breakdownHtml}
+          </div>`;
+      })()}
+    `;
+  };
+
+  const showLiveCard = () => {
+    if (disposed || !document.body || !readSettings().liveMetricsPill) return;
+    if (liveCardHideTimer) { clearTimeout(liveCardHideTimer); liveCardHideTimer = 0; }
+    const theme = findThemeById(readState().themeId);
+    const iconSvg = (theme && theme.iconSvg) || '';
+    let card = document.getElementById('atk-live-card');
+    if (!card) {
+      card = markNode(document.createElement('div'));
+      card.id = 'atk-live-card';
+      card.className = 'atk-live-card';
+      card.addEventListener('mouseenter', () => {
+        if (liveCardHideTimer) { clearTimeout(liveCardHideTimer); liveCardHideTimer = 0; }
+      });
+      card.addEventListener('mouseleave', scheduleHideLiveCard);
+      document.body.appendChild(card);
+    }
+    if (document.documentElement) document.documentElement.setAttribute('data-atk-live-card-open', '1');
+    const refreshCardView = (dataObj) => {
+      if (!card.isConnected) return;
+      card.innerHTML = renderLiveCardHtml(dataObj, iconSvg);
+      const syncBtn = card.querySelector('[data-atk-sync-quota="1"]');
+      if (syncBtn) {
+        syncBtn.onclick = (e) => {
+          e.stopPropagation();
+          syncBtn.textContent = '更新中…';
+          probeOfficialQuotaSilently({ force: true }).then(() => {
+            refreshCardView(lastLiveData);
+            updateLivePillText();
+          });
+        };
+      }
+      positionLiveCard(card);
+    };
+    card.__atkRefreshView = refreshCardView;
+    refreshCardView(lastLiveData);
+    const cfgNow = readSettings();
+    if (cfgNow.capsuleQuotaInfo || cfgNow.mergeContextRing) {
+      const syncBtn = card.querySelector('[data-atk-sync-quota="1"]');
+      if (syncBtn && (officialQuotaStale || !officialQuotaCache?.ts || (Date.now() - officialQuotaCache.ts) >= 4000)) {
+        syncBtn.textContent = '更新中…';
+      }
+      probeOfficialQuotaSilently({ maxAgeMs: 4000 }).then(() => {
+        if (card.isConnected) {
+          refreshCardView(lastLiveData);
+        }
+      });
+    }
+    fetchLive().then((fresh) => {
+      if (card.isConnected && fresh) {
+        refreshCardView(fresh);
+      }
+    });
+  };
+
+  let lastPillMetricsHtml = '';
+  let lastPillIdle = false;
+  let lastLiveFetchAt = 0;
+  let lastStreamingAt = 0;
+
+  const updateLivePillText = async (forceFetch = false) => {
+    const pill = document.getElementById('atk-live-pill');
+    if (!pill || document.hidden || !readSettings().liveMetricsPill) return;
+    const now = Date.now();
+    const isStreaming = document.documentElement?.getAttribute('data-ncm-streaming') === '1';
+    if (isStreaming) lastStreamingAt = now;
+    const cardOpen = Boolean(document.getElementById('atk-live-card'));
+    // 纯空闲且未打开详情卡时自动放宽到 12s 轮询；流式期/流式刚结束 20s 内/悬停卡片时保持 4s 高灵敏
+    if (!forceFetch && !isStreaming && !cardOpen && (now - lastStreamingAt > 20000) && (now - lastLiveFetchAt < 11500)) {
+      return;
+    }
+    lastLiveFetchAt = now;
+    const d = await fetchLive();
+    if (!pill.isConnected) return;
+    if (!d || !d.ok || !d.hasSession) {
+      if (!lastPillIdle) {
+        lastPillIdle = true;
+        lastPillMetricsHtml = '';
+        pill.innerHTML = `<span class="atk-live-dot"></span><span>待机中</span>`;
+      }
+      return;
+    }
+    lastPillIdle = false;
+    const spd = d.turn && d.turn.streamSpeedTps > 0 ? Math.round(d.turn.streamSpeedTps) : Math.round(d.avgSpeedTps || 0);
+    const avgSpd = Math.round(d.avgSpeedTps || 0);
+    const oCtx = readSettings().mergeContextRing ? officialQuotaCache?.context : null;
+    const rawPct = oCtx && Number.isFinite(oCtx.pct) ? oCtx.pct : Number(d.ctxPct || 0);
+    const pctNum = Math.max(0, Math.min(100, rawPct));
+    const ringColor = pctNum >= 90 ? 'var(--atk-accent-deep, #C20C0C)' : (pctNum >= 70 ? 'var(--atk-gold, #F59E0B)' : 'var(--atk-accent, #EC4141)');
+    const ringC = (2 * Math.PI * 10.5).toFixed(2);
+    const ringOff = (2 * Math.PI * 10.5 * (1 - pctNum / 100)).toFixed(2);
+    const curTheme = findThemeById(readState().themeId);
+    const coreThemeKey = `${curTheme ? curTheme.id : 'native'}|${curTheme ? (curTheme.iconMotion || 'sway') : 'sway'}`;
+    const coreSvg = (curTheme && curTheme.iconSvg) ? curTheme.iconSvg : PALETTE_ICON_SVG;
+    const motionCls = (curTheme && curTheme.iconMotion === 'spin') ? 'atk-icon-spin' : 'atk-icon-sway';
+    const sep = '<span class="atk-live-sep">·</span>';
+    const metricsHtml = `<span>${spd} tok/s</span>${sep}<span>${d.turns}轮 ${d.calls}步</span>${sep}<span>均 ${avgSpd} tok/s</span>${sep}<span>${fmtTok(d.totalTokens)} tok</span>${sep}<span>缓存 ${Number(d.cacheHitRate || 0).toFixed(2)}%</span>`;
+    // 复用 .atk-qc-core 节点避免每 4 秒轮询重建 DOM 导致雪花/唱片旋转角度跳回 0°
+    let ctxGroup = pill.querySelector(':scope > .atk-dock-ctx-group');
+    let metricsBox = pill.querySelector(':scope > .atk-live-metrics');
+    if (!ctxGroup || !metricsBox) {
+      const iconHtml = `<span class="atk-qc-disc"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"><circle cx="12" cy="12" r="10.5" stroke="var(--atk-border2, #D8CFD3)" stroke-width="1.8" opacity="0.52"/><circle data-atk-ring-prog="1" cx="12" cy="12" r="10.5" stroke="${ringColor}" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="${ringC}" stroke-dashoffset="${ringOff}" transform="rotate(-90 12 12)"/></svg><span class="atk-qc-core ${motionCls}" data-atk-core-key="${coreThemeKey}">${coreSvg}</span></span>`;
+      lastPillMetricsHtml = metricsHtml;
+      pill.innerHTML = `<span class="atk-dock-ctx-group">${iconHtml}<b data-atk-ring-pct="1" style="color:${ringColor}">${pctNum}%</b>${sep}</span><span class="atk-live-metrics" style="display:contents">${metricsHtml}</span>`;
+    } else {
+      const prog = ctxGroup.querySelector('[data-atk-ring-prog="1"]');
+      if (prog) {
+        prog.setAttribute('stroke', ringColor);
+        prog.setAttribute('stroke-dasharray', ringC);
+        prog.setAttribute('stroke-dashoffset', ringOff);
+      }
+      const pctEl = ctxGroup.querySelector('[data-atk-ring-pct="1"]');
+      if (pctEl) {
+        pctEl.style.color = ringColor;
+        pctEl.textContent = `${pctNum}%`;
+      }
+      const coreEl = ctxGroup.querySelector('.atk-qc-core');
+      if (coreEl && coreEl.getAttribute('data-atk-core-key') !== coreThemeKey) {
+        coreEl.setAttribute('data-atk-core-key', coreThemeKey);
+        coreEl.className = `atk-qc-core ${motionCls}`;
+        coreEl.innerHTML = coreSvg;
+      }
+      if (lastPillMetricsHtml !== metricsHtml) {
+        lastPillMetricsHtml = metricsHtml;
+        metricsBox.innerHTML = metricsHtml;
+      }
+    }
+    const turnSig = `${d.cid || ''}:${d.turns || 0}:${d.calls || 0}`;
+    if (lastKnownTurnSig && turnSig !== lastKnownTurnSig) {
+      officialQuotaStale = true;
+    }
+    lastKnownTurnSig = turnSig;
+    const card = document.getElementById('atk-live-card');
+    if (card && card.isConnected) {
+      if (typeof card.__atkRefreshView === 'function') {
+        card.__atkRefreshView(d);
+      } else {
+        const theme = findThemeById(readState().themeId);
+        card.innerHTML = renderLiveCardHtml(d, (theme && theme.iconSvg) || '');
+        positionLiveCard(card);
+      }
+    }
+  };
+
+  let dockAlignTimer = 0;
+  let dockRemoveTimer = 0;
+  let lastDockGeomKey = '';
+  let cachedPrimaryComposer = null;
+
+  const getPrimaryComposer = () => {
+    if (cachedPrimaryComposer && cachedPrimaryComposer.isConnected) {
+      const r = cachedPrimaryComposer.getBoundingClientRect();
+      if (r.width >= 160 && r.height >= 24 && r.bottom > 0 && r.top < window.innerHeight) return cachedPrimaryComposer;
+    }
+    cachedPrimaryComposer = document.querySelector(
+      '#antigravity\\.agentSidePanelInputBox, [id="antigravity.agentSidePanelInputBox"], .surface-composer'
+    );
+    return cachedPrimaryComposer;
+  };
+
+  // 将胶囊精准锚定在主对话框正下方居中（带几何脏检查 + 输入框引用复用，零冗余查询与写入）
+  const positionDockBar = () => {
+    const bar = document.getElementById('atk-dock-bar');
+    if (!bar) return;
+    const composer = getPrimaryComposer();
+    if (composer) {
+      const r = composer.getBoundingClientRect();
+      if (r.width >= 160 && r.height >= 24 && r.bottom > 0 && r.top < window.innerHeight) {
+        if (dockRemoveTimer) { clearTimeout(dockRemoveTimer); dockRemoveTimer = 0; }
+        const cx = Math.round(r.left + r.width / 2);
+        const unifiedW = Math.min(520, Math.max(260, Math.round(r.width - 48)));
+        const topPx = Math.min(Math.round(r.bottom), Math.max(8, window.innerHeight - 28));
+        const geomKey = `1|${cx}|${unifiedW}|${topPx}`;
+        if (lastDockGeomKey !== geomKey) {
+          lastDockGeomKey = geomKey;
+          bar.style.display = 'flex';
+          bar.style.width = `${unifiedW}px`;
+          bar.style.maxWidth = `${unifiedW}px`;
+          bar.style.left = `${cx}px`;
+          bar.style.top = `${topPx}px`;
+          bar.style.bottom = 'auto';
+          bar.style.transform = 'translateX(-50%)';
+        }
+        if (document.documentElement && document.documentElement.getAttribute('data-atk-has-dock') !== '1') {
+          document.documentElement.setAttribute('data-atk-has-dock', '1');
+        }
+        return;
+      }
+    }
+    // 非对话页隐藏底栏；对 data-atk-has-dock 延迟 700ms 移除，防止切会话重挂载瞬间输入框高度跳变
+    if (lastDockGeomKey !== '0') {
+      lastDockGeomKey = '0';
+      bar.style.display = 'none';
+    }
+    removeLiveCard();
+    if (!dockRemoveTimer) {
+      dockRemoveTimer = setTimeout(() => {
+        dockRemoveTimer = 0;
+        if (!disposed && document.documentElement && bar.style.display === 'none') {
+          document.documentElement.removeAttribute('data-atk-has-dock');
+        }
+      }, 700);
+    }
+  };
+
+  const ensureDockBar = (theme, polarity, settings) => {
+    if (!IS_TOP_WINDOW || !document.body) return;
+    let bar = document.getElementById('atk-dock-bar');
+    if (!settings.liveMetricsPill) {
+      if (bar) bar.remove();
+      lastDockGeomKey = '';
+      removeLiveCard();
+      if (liveTimerId) { clearInterval(liveTimerId); liveTimerId = 0; }
+      if (dockAlignTimer) { clearInterval(dockAlignTimer); dockAlignTimer = 0; }
+    if (dockRemoveTimer) { clearTimeout(dockRemoveTimer); dockRemoveTimer = 0; }
+    if (modalClearTimer) { clearTimeout(modalClearTimer); modalClearTimer = 0; }
+      if (document.documentElement) document.documentElement.removeAttribute('data-atk-has-dock');
+      return;
+    }
+    if (document.documentElement) document.documentElement.setAttribute('data-atk-has-dock', '1');
+    if (!bar) {
+      bar = markNode(document.createElement('div'));
+      bar.id = 'atk-dock-bar';
+      bar.className = 'atk-dock-bar';
+      lastDockGeomKey = '';
+      document.body.appendChild(bar);
+    }
+
+    let livePill = document.getElementById('atk-live-pill');
+    if (!livePill) {
+      livePill = markNode(document.createElement('button'));
+      livePill.id = 'atk-live-pill';
+      livePill.type = 'button';
+      livePill.className = 'atk-live-pill';
+      livePill.innerHTML = `<span class="atk-qc-disc">${(theme && theme.iconSvg) || ''}</span><span>等待当前会话遥测…</span>`;
+      addListener(livePill, 'mouseenter', showLiveCard);
+      addListener(livePill, 'mouseleave', scheduleHideLiveCard);
+      addListener(livePill, 'click', (e) => {
+        e.stopPropagation();
+        liveCardPinned = !liveCardPinned;
+        if (liveCardPinned) showLiveCard();
+        else removeLiveCard();
+      });
+      bar.appendChild(livePill);
+      updateLivePillText();
+    }
+    if (!liveTimerId) liveTimerId = setInterval(updateLivePillText, 4000);
+    positionDockBar();
+    if (!dockAlignTimer) {
+      let holidayTick = 0;
+      dockAlignTimer = setInterval(() => {
+        if (disposed || document.hidden) return;
+        positionDockBar();
+        syncComposerFocus();
+        syncModalOpenState();
+        holidayTick = (holidayTick + 1) % 6;
+        if (holidayTick === 0) syncOfficialHolidayState();
+        if (holidayTick % 2 === 0) tagOfficialContextRing();
+        if (holidayTick % 3 === 0) {
+          const _st = readState(); const _cfg = readSettings(); const _th = findThemeById(_st.themeId);
+          const _pol = !_th ? null : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
+          syncFeatureAttributes(_cfg);
+          syncComposerDecor(_th, _pol, _cfg);
+        }
+        const cid = getCurrentConversationId();
+        if (cid !== lastLiveCid) {
+          lastLiveCid = cid;
+          lastLiveData = null;
+          officialQuotaStale = true;
+          if (officialQuotaCache && officialQuotaCache.context) {
+            officialQuotaCache = { ...officialQuotaCache, context: null };
+          }
+          if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+            try { window.__ATK_EXTRAS_REFRESH__({ conversationChanged: true, cid }); } catch {}
+          }
+          tagOfficialContextRing();
+          lastPillMetricsHtml = '';
+          lastPillIdle = false;
+          updateLivePillText(true);
+        }
+      }, 1500);
+    }
+  };
+
+  // 检测官方不定期节日/季节特效（全屏非本插件 Canvas、节日属性或节日装饰遮罩层）
+  const HOLIDAY_ATTR_RE = /^data-(?:holiday|festival|festive|seasonal|celebration)/i;
+  const HOLIDAY_TOKEN_RE = /(?:^|[-_\s])(?:holiday|festival|festive|seasonal|celebration|confetti|firework|snowfall|snowflake|lantern|christmas|xmas|halloween|lunar|spring-fest|mid-autumn|dragon-boat|valentine)(?:[-_]?(?:fx|effect|overlay|canvas|layer|anim|banner|decor|particle|snow|rain|petals))?(?:$|[-_\s])/i;
+  const detectOfficialHolidayFx = (deep = true) => {
+    if (!IS_TOP_WINDOW || !document.documentElement || !document.body) return false;
+    // 1. 检查 html / body 根节点的节日属性
+    for (const root of [document.documentElement, document.body]) {
+      if (!root || !root.attributes) continue;
+      for (let i = 0; i < root.attributes.length; i += 1) {
+        const a = root.attributes[i];
+        if (!a || !HOLIDAY_ATTR_RE.test(a.name)) continue;
+        const val = String(a.value || '').trim().toLowerCase();
+        if (val && val !== '0' && val !== 'false' && val !== 'off' && val !== 'none') return true;
+      }
+    }
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    // 2. 检查非本插件的大面积固定/绝对定位无交互 Canvas（官方飘雪/烟花/礼花/灯笼等常用方案）
+    const canvases = document.querySelectorAll('canvas');
+    for (let i = 0; i < canvases.length; i += 1) {
+      const c = canvases[i];
+      if (c.hasAttribute('data-atk-owned') || c.closest?.('[data-atk-owned="1"]')) continue;
+      let cs = null;
+      try { cs = getComputedStyle(c); } catch {}
+      if (!cs) continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.01) continue;
+      if (cs.pointerEvents !== 'none') continue;
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+      const r = c.getBoundingClientRect();
+      if (r.width >= vw * 0.45 && r.height >= vh * 0.35) return true;
+    }
+    if (!deep) return false;
+    // 3. 检查非本插件的显式节日 DOM 特效容器（排除正文气泡与代码区，防止误判）
+    const overlays = document.querySelectorAll('[class*="holiday" i], [class*="festival" i], [class*="festive" i], [class*="seasonal" i], [class*="confetti" i], [class*="firework" i], [class*="snowfall" i], [id*="holiday" i], [id*="festival" i], [id*="seasonal" i], [data-testid*="holiday" i], [data-testid*="festival" i], [data-testid*="seasonal" i]');
+    for (let i = 0; i < overlays.length; i += 1) {
+      const el = overlays[i];
+      if (el.hasAttribute('data-atk-owned') || el.closest?.('[data-atk-owned="1"], [data-testid="agent-message-bubble"], .prose, [data-markdown-root], pre, code')) continue;
+      const ident = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''} ${el.getAttribute('data-testid') || ''}`;
+      if (!HOLIDAY_TOKEN_RE.test(ident)) continue;
+      let cs = null;
+      try { cs = getComputedStyle(el); } catch {}
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.01) continue;
+      if (cs.pointerEvents !== 'none') continue;
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 100 && r.height >= 60) return true;
+    }
+    return false;
+  };
+
+  let lastOfficialHoliday = false;
+  const syncOfficialHolidayState = (deep = true) => {
+    if (disposed || !document.documentElement) return;
+    const active = detectOfficialHolidayFx(deep || lastOfficialHoliday);
+    if (active) document.documentElement.setAttribute('data-atk-official-holiday', '1');
+    else document.documentElement.removeAttribute('data-atk-official-holiday');
+    if (active !== lastOfficialHoliday) {
+      lastOfficialHoliday = active;
+      if (activeExtrasId && typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+        try { window.__ATK_EXTRAS_REFRESH__(readSettings()); } catch {}
+      }
+    }
+  };
+
+  // 检测原生设置弹窗/对话框是否打开，自动避让隐藏底部胶囊与实时卡片（120ms 退场去抖避免闪动）
+  let modalClearTimer = 0;
+  const syncModalOpenState = () => {
+    if (disposed || !document.documentElement) return;
+    let hasModal = false;
+    const firstModal = document.querySelector('[role="dialog"]:not([data-closed]):not([hidden]):not([data-atk-owned="1"]), .settings-modal-container:not([data-closed])');
+    const dialogs = firstModal ? document.querySelectorAll('[role="dialog"]:not([data-closed]):not([hidden]):not([data-atk-owned="1"]), .settings-modal-container:not([data-closed])') : [];
+    for (let i = 0; i < dialogs.length; i += 1) {
+      const el = dialogs[i];
+      if (el.closest?.('[data-atk-owned="1"]') || el.matches?.('[data-slot="popover-content"]') || el.closest?.('[data-radix-popper-content-wrapper]')) continue;
+      try { if (getComputedStyle(el).pointerEvents === 'none') continue; } catch {}
+      const r = el.getBoundingClientRect();
+      if (r.width >= 200 && r.height >= 140) {
+        hasModal = true;
+        break;
+      }
+    }
+    if (hasModal) {
+      if (modalClearTimer) { clearTimeout(modalClearTimer); modalClearTimer = 0; }
+      document.documentElement.setAttribute('data-atk-modal-open', '1');
+      removeLiveCard();
+    } else if (document.documentElement.hasAttribute('data-atk-modal-open') && !modalClearTimer) {
+      modalClearTimer = setTimeout(() => {
+        modalClearTimer = 0;
+        if (!disposed && document.documentElement) {
+          document.documentElement.removeAttribute('data-atk-modal-open');
+        }
+      }, 120);
+    }
+  };
+
+  // 让侧栏「用量统计」插件图标在 <img> 与内联 <svg> 两种渲染方式下均实时跟随当前主题配色
+  let lastPluginLogoSig = '';
+  let lastPluginLogoMissTs = 0;
+  const syncPluginLogo = (theme, polarity) => {
+    if (!IS_TOP_WINDOW || !document.body) return;
+    const sig = `${theme ? theme.id : ''}|${polarity || ''}`;
+    const tagged = document.querySelectorAll('img[data-atk-plugin-logo="1"]');
+    if (tagged.length > 0 && sig === lastPluginLogoSig && polarity) return;
+    const nowTs = Date.now();
+    if (tagged.length === 0 && sig === lastPluginLogoSig && nowTs - lastPluginLogoMissTs < 4000) return;
+    const imgs = new Set();
+    tagged.forEach((im) => imgs.add(im));
+    document.querySelectorAll('img[src*="ncm-rhythm-stats"], img[src*="logo.svg"]').forEach((im) => imgs.add(im));
+    if (imgs.size === 0) {
+      const sidebarRoot = document.querySelector('.bg-sidebar, aside, nav') || document.body;
+      sidebarRoot.querySelectorAll('a, button, [role="button"], [role="treeitem"]').forEach((row) => {
+        if (row.closest?.('[data-atk-owned="1"]')) return;
+        const t = String(row.textContent || '').trim();
+        if (t === '用量统计' || t === '云村律动统计' || (t.length <= 20 && (t.includes('用量统计') || t.includes('云村律动统计')))) {
+          row.querySelectorAll('img').forEach((im) => imgs.add(im));
+        }
+      });
+    }
+    if (imgs.size === 0) { lastPluginLogoSig = sig; lastPluginLogoMissTs = nowTs; return; }
+    lastPluginLogoSig = sig;
+    if (!polarity || !theme || !theme[polarity]) {
+      imgs.forEach((im) => {
+        const orig = im.getAttribute('data-atk-orig-src');
+        if (orig) { im.src = orig; im.removeAttribute('data-atk-orig-src'); im.removeAttribute('data-atk-plugin-logo'); }
+      });
+      return;
+    }
+    const p = theme[polarity];
+    const acc = p.accent || '#EC4141';
+    const accDeep = p.accentDeep || acc;
+    const bar1 = p.accentHover || acc;
+    const gold = p.gold || '#E5A93C';
+    const bgTint = p.accentSoft || (polarity === 'dark' ? 'rgba(255,255,255,0.08)' : '#FCEAEA');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none"><rect x="2.5" y="3.5" width="19" height="17" rx="4" fill="${bgTint}" stroke="${acc}" stroke-width="1.5"/><rect x="6" y="13" width="2.8" height="4.8" rx="1" fill="${bar1}" opacity="0.72"/><rect x="10.6" y="10.2" width="2.8" height="7.6" rx="1" fill="${acc}"/><rect x="15.2" y="7.5" width="2.8" height="10.3" rx="1" fill="${accDeep}"/><path d="M6.4 10.8 L11.6 8 L17.2 5.6" stroke="${gold}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    imgs.forEach((im) => {
+      if (!im.hasAttribute('data-atk-orig-src') && im.getAttribute('src') && !im.getAttribute('src').startsWith('data:image/svg+xml')) {
+        im.setAttribute('data-atk-orig-src', im.getAttribute('src'));
+      }
+      im.setAttribute('data-atk-plugin-logo', '1');
+      if (im.getAttribute('src') !== dataUri) im.setAttribute('src', dataUri);
+    });
+  };
+
+  // 全主题声明式同步侧边栏工作区文件夹双态图标（位点 6）与运行中旋转图标（位点 7）
+  const syncSidebarIcons = (theme, polarity, settings) => {
+    if (!IS_TOP_WINDOW || !document.body) return;
+    const active = Boolean(theme && polarity);
+    const wantWs = active && settings && settings.workspaceVinyl && (theme.workspaceIconOpenSvg || theme.workspaceIconClosedSvg);
+    const wantRun = active && settings && settings.sidebarEq;
+
+    document.querySelectorAll('button[data-testid="project-header"]').forEach((hdr) => {
+      const iconWrap = hdr.querySelector('[data-testid="project-header-icon"], [data-project-icon="folder"]');
+      if (!iconWrap) return;
+      if (!wantWs) {
+        iconWrap.removeAttribute('data-atk-ws-icon');
+        return;
+      }
+      const expanded = hdr.getAttribute('aria-expanded') === 'true' || hdr.getAttribute('data-state') === 'open';
+      const nextState = expanded ? 'open' : 'closed';
+      if (iconWrap.getAttribute('data-atk-ws-icon') !== nextState) {
+        iconWrap.setAttribute('data-atk-ws-icon', nextState);
+      }
+    });
+
+    const runningRows = new Set();
+    if (wantRun) {
+      document.querySelectorAll('[data-testid="status-loading-spinner"]').forEach((sp) => {
+        const row = sp.closest('.agy-sidebar-row, [data-testid="conversation-row-sidebar"], [data-testid="subagent-node"], [data-side-panel-strip] [data-tab-id]');
+        if (row) runningRows.add(row);
+      });
+    }
+    document.querySelectorAll('[data-atk-now-playing="1"]').forEach((row) => {
+      if (!runningRows.has(row)) {
+        row.removeAttribute('data-atk-now-playing');
+        const ic = row.querySelector('.atk-running-icon[data-atk-owned="1"]');
+        if (ic) ic.remove();
+      }
+    });
+    const runSvg = (theme && (theme.runningIconSvg || theme.iconSvg)) || '';
+    const runThemeId = theme ? theme.id : '';
+    for (const row of runningRows) {
+      row.setAttribute('data-atk-now-playing', '1');
+      let ic = row.querySelector('.atk-running-icon[data-atk-owned="1"]');
+      if (!ic) {
+        ic = markNode(document.createElement('span'));
+        ic.className = 'atk-running-icon';
+        ic.setAttribute('aria-hidden', 'true');
+        row.appendChild(ic);
+      }
+      if (ic.getAttribute('data-atk-run-theme') !== runThemeId) {
+        ic.setAttribute('data-atk-run-theme', runThemeId);
+        ic.innerHTML = runSvg;
+      }
+    }
+  };
+
+  let lastStrongContrast = false;
+  let lastAppliedVisualSig = '';
+  let switchClearRaf = 0;
+  let switchClearTimer = 0;
+
+
+  // ==========================================================================
+  // 输入框贴弧顶沿 + 边角氛围纹理（纯静态 SVG 缓存，零帧率开销；开启时互斥覆盖官方节日积雪/结霜）
+  // ==========================================================================
+  const COMPOSER_DECOR_CACHE = new Map();
+  const OFFICIAL_COMPOSER_FX_RE = /(?:snow|frost|icicle|winter|holiday|festiv|seasonal|xmas|christmas)/i;
+  const cdMkRng = (seed) => {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  };
+
+  const cdShoulderDrop = (x) => {
+    const span = 42;
+    if (x < span) { const t = 1 - x / span; return t * t * 9.0; }
+    if (x > 740 - span) { const t = 1 - (740 - x) / span; return t * t * 9.0; }
+    return 0;
+  };
+
+  const cdBuildUndulatingPath = (pts, baseY = 10.6, tipY = 19.4) => {
+    let d = `M0,${tipY} C8,12.2 21,7.8 ${pts[0][0]},${pts[0][1].toFixed(2)}`;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      d += ` Q${x0.toFixed(1)},${y0.toFixed(2)} ${((x0 + x1) / 2).toFixed(1)},${((y0 + y1) / 2).toFixed(2)}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` T${last[0]},${last[1].toFixed(2)} C719,7.8 732,12.2 740,${tipY} C730,13.6 717,11.0 694,${baseY} L46,${baseY} C23,11.0 10,13.6 0,${tipY} Z`;
+    return d;
+  };
+
+  const cdBuildCrestStroke = (pts) => {
+    let d = `M4,18.2 C12,12.4 23,8.2 ${pts[0][0]},${pts[0][1].toFixed(2)}`;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      d += ` Q${x0.toFixed(1)},${y0.toFixed(2)} ${((x0 + x1) / 2).toFixed(1)},${((y0 + y1) / 2).toFixed(2)}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` T${last[0]},${last[1].toFixed(2)} C717,8.2 728,12.4 736,18.2`;
+    return d;
+  };
+
+  const cdSampleY = (pts, x) => {
+    if (x <= pts[0][0]) return pts[0][1] + cdShoulderDrop(x);
+    const last = pts[pts.length - 1];
+    if (x >= last[0]) return last[1] + cdShoulderDrop(x);
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      if (x >= pts[i][0] && x <= pts[i + 1][0]) {
+        const t = (x - pts[i][0]) / (pts[i + 1][0] - pts[i][0]);
+        return pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t;
+      }
+    }
+    return 5.0;
+  };
+
+  const CD_SNOW_BACK = [[44, 5.2], [96, 2.2], [156, 6.2], [228, 1.8], [302, 5.6], [378, 2.6], [454, 6.0], [532, 1.9], [610, 5.4], [664, 2.8], [696, 5.0]];
+  const CD_SNOW_FRONT = [[44, 4.4], [82, 3.0], [132, 6.4], [190, 2.4], [254, 5.8], [318, 2.9], [374, 6.6], [434, 2.0], [496, 5.6], [564, 3.2], [624, 6.2], [672, 3.3], [696, 4.6]];
+  const CD_INK_BACK = [[44, 6.0], [116, 2.4], [198, 6.8], [292, 1.8], [386, 6.2], [486, 2.2], [580, 6.4], [656, 3.0], [696, 5.8]];
+  const CD_INK_FRONT = [[44, 5.6], [96, 4.0], [164, 7.2], [238, 3.4], [332, 6.8], [424, 2.8], [520, 6.6], [608, 3.8], [696, 5.6]];
+  const CD_SPRING_PTS = [[44, 5.2], [108, 3.6], [182, 6.2], [262, 3.2], [346, 5.8], [432, 3.0], [516, 6.0], [602, 3.4], [662, 5.2], [696, 5.0]];
+  const CD_RAIN_BACK = [[44, 5.4], [110, 3.4], [180, 5.8], [256, 3.0], [334, 5.8], [416, 3.2], [496, 5.6], [576, 3.0], [648, 5.6], [696, 5.2]];
+  const CD_RAIN_FRONT = [[44, 5.8], [84, 4.2], [148, 6.4], [218, 3.8], [294, 6.2], [374, 3.6], [456, 6.2], [536, 3.8], [614, 6.0], [674, 4.2], [696, 5.6]];
+  const CD_MAPLE_PTS = [[44, 5.2], [102, 2.8], [168, 6.2], [240, 2.6], [312, 6.4], [392, 2.4], [472, 6.0], [552, 2.9], [626, 5.8], [674, 3.4], [696, 5.0]];
+  const CD_MUSIC_PTS = [[44, 5.6], [118, 3.6], [196, 6.2], [278, 3.0], [368, 6.0], [458, 2.8], [546, 6.0], [628, 3.6], [696, 5.4]];
+
+  const cdFrostFern = (x, y, ang, len, depth, out) => {
+    if (depth <= 0 || len < 2.0) return;
+    const x2 = x + Math.cos(ang) * len;
+    const y2 = y + Math.sin(ang) * len;
+    const sw = (0.38 + depth * 0.18).toFixed(2);
+    out.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke-width="${sw}"/>`);
+    const steps = depth >= 3 ? 3 : 2;
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / (steps + 0.55);
+      const bx = x + (x2 - x) * t;
+      const by = y + (y2 - y) * t;
+      const subLen = len * (0.45 - t * 0.12);
+      cdFrostFern(bx, by, ang - 0.65, subLen, depth - 1, out);
+      cdFrostFern(bx, by, ang + 0.65, subLen, depth - 1, out);
+    }
+    cdFrostFern(x2, y2, ang + (depth % 2 ? 0.06 : -0.06), len * 0.54, depth - 1, out);
+  };
+
+  const cdStippleCorners = (seed, count, colMain, colHi, d) => {
+    const r = cdMkRng(seed);
+    let out = '';
+    for (let i = 0; i < count; i += 1) {
+      const zone = i < count * 0.78 ? 'right' : 'left';
+      const u = Math.pow(r(), 2.25);
+      const v = r();
+      let x, y, fade;
+      if (zone === 'right') {
+        if (i % 3 === 0) {
+          const dTop = Math.pow(r(), 1.75);
+          x = 739 - dTop * 120;
+          y = 1 + Math.pow(r(), 2.4) * 20;
+          fade = (1 - dTop) * (1 - y / 24);
+        } else {
+          x = 739 - u * 92;
+          y = 2 + Math.pow(v, 1.15) * 94;
+          fade = Math.pow(1 - u, 1.25);
+        }
+      } else {
+        const ul = Math.pow(r(), 2.1);
+        const vl = Math.pow(r(), 1.7);
+        x = 1 + ul * 50;
+        y = 99 - vl * 34;
+        fade = (1 - ul) * (1 - vl * 0.85);
+      }
+      const rad = (0.32 + r() * 0.64).toFixed(2);
+      const col = (i % 5 === 0) ? colHi : colMain;
+      const op = Math.max(0.02, fade * (d ? 0.28 : 0.34) * (0.45 + r() * 0.75)).toFixed(2);
+      out += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${col}" opacity="${op}"/>`;
+    }
+    return out;
+  };
+
+  const buildComposerDecorSvgs = (themeId, polarity, lowSpec) => {
+    const key = `${themeId}|${polarity}|${lowSpec ? 1 : 0}`;
+    if (COMPOSER_DECOR_CACHE.has(key)) return COMPOSER_DECOR_CACHE.get(key);
+    const d = polarity === 'dark';
+    const p = `atkcd_${themeId.replace(/[^a-z0-9]/gi, '')}_${d ? 'd' : 'l'}`;
+    const blurAttr = (id) => (lowSpec ? '' : ` filter="url(#${id})"`);
+    const dotScale = lowSpec ? 0.55 : 1;
+    let topSvg = '';
+    let cornerSvg = '';
+
+    if (themeId === 'winter-snow') {
+      const backD = cdBuildUndulatingPath(CD_SNOW_BACK, 10.6, 19.4);
+      const frontD = cdBuildUndulatingPath(CD_SNOW_FRONT, 10.6, 19.4);
+      const crestD = cdBuildCrestStroke(CD_SNOW_FRONT);
+      const r = cdMkRng(611);
+      let grains = '';
+      const gn = Math.round(120 * dotScale);
+      for (let i = 0; i < gn; i += 1) {
+        const x = 16 + r() * 708;
+        const topY = cdSampleY(CD_SNOW_FRONT, x);
+        const y = topY + 0.9 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
+        const rad = (0.30 + r() * 0.52).toFixed(2);
+        const col = i % 2 === 0 ? '#FFFFFF' : (d ? '#BAE6FD' : '#7CB5F9');
+        grains += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${col}" opacity="${(0.24 + r() * 0.44).toFixed(2)}"/>`;
+      }
+      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#60A5FA' : '#9DC8F8'}" stop-opacity="${d ? 0.34 : 0.62}"/><stop offset="100%" stop-color="${d ? '#3B82F6' : '#C8E2FC'}" stop-opacity="${d ? 0.12 : 0.45}"/></linearGradient><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#93C5FD' : '#C6E0FC'}" stop-opacity="${d ? 0.62 : 0.92}"/><stop offset="52%" stop-color="${d ? '#BAE6FD' : '#E3F0FE'}" stop-opacity="${d ? 0.48 : 0.96}"/><stop offset="100%" stop-color="${d ? '#60A5FA' : '#AED2F8'}" stop-opacity="${d ? 0.24 : 0.74}"/></linearGradient><clipPath id="${p}_cl"><path d="${frontD}"/></clipPath></defs><path d="${backD}" fill="url(#${p}_b)" stroke="${d ? '#60A5FA' : '#8EBFF4'}" stroke-width="0.55" stroke-opacity="${d ? 0.40 : 0.55}"/><path d="${frontD}" fill="url(#${p}_t)" stroke="${d ? '#93C5FD' : '#7DB3F0'}" stroke-width="0.8" stroke-opacity="${d ? 0.72 : 0.90}"/><path d="${crestD}" fill="none" stroke="#FFFFFF" stroke-width="1.05" stroke-linecap="round" opacity="${d ? 0.42 : 0.88}"/><g clip-path="url(#${p}_cl)">${grains}</g></svg>`;
+
+      const branches = [];
+      cdFrostFern(636, 0, Math.PI * 0.54, 10, 2, branches);
+      cdFrostFern(666, 0, Math.PI * 0.58, 13, 3, branches);
+      cdFrostFern(696, 0, Math.PI * 0.64, 15, 3, branches);
+      cdFrostFern(728, 4, Math.PI * 0.78, 17, 3, branches);
+      cdFrostFern(739, 22, Math.PI * 0.88, 15, 3, branches);
+      cdFrostFern(739, 44, Math.PI * 0.96, 13, 2, branches);
+      cdFrostFern(739, 68, Math.PI * 1.04, 10, 2, branches);
+      cdFrostFern(1, 93, -Math.PI * 0.16, 11, 2, branches);
+      cdFrostFern(12, 99, -Math.PI * 0.40, 9, 2, branches);
+      const stipple = cdStippleCorners(619, Math.round(250 * dotScale), d ? '#A5D0FC' : '#74AEED', '#FFFFFF', d);
+      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_fb"><feGaussianBlur stdDeviation="0.65"/></filter>`}<radialGradient id="${p}_c1" cx="99%" cy="22%" r="16%"><stop offset="0%" stop-color="${d ? '#7CB5F9' : '#9DC7F5'}" stop-opacity="${d ? 0.22 : 0.28}"/><stop offset="60%" stop-color="${d ? '#60A5FA' : '#C8E0FA'}" stop-opacity="${d ? 0.06 : 0.09}"/><stop offset="100%" stop-color="#9DC7F5" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${d ? '#7CB5F9' : '#9DC7F5'}" stop-opacity="${d ? 0.16 : 0.22}"/><stop offset="100%" stop-color="#9DC7F5" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/><g fill="none" stroke="${d ? '#CFE7FF' : '#7AAEE6'}" stroke-linecap="round" opacity="${d ? 0.30 : 0.36}"${blurAttr(`${p}_fb`)}>${branches.join('')}</g>${stipple}</svg>`;
+    } else if (themeId === 'meadow-soft') {
+      const r = cdMkRng(211);
+      const ink = d ? '#D4D8DD' : '#141618';
+      const backD = cdBuildUndulatingPath(CD_INK_BACK, 10.6, 19.4);
+      const frontD = cdBuildUndulatingPath(CD_INK_FRONT, 10.6, 19.4);
+      const crestD = cdBuildCrestStroke(CD_INK_FRONT);
+      let grains = '';
+      const gn = Math.round(95 * dotScale);
+      for (let i = 0; i < gn; i += 1) {
+        const x = 16 + r() * 708;
+        const topY = cdSampleY(CD_INK_FRONT, x);
+        const y = topY + 0.8 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
+        const rad = (0.28 + r() * 0.54).toFixed(2);
+        grains += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${ink}" opacity="${(0.08 + r() * 0.22).toFixed(2)}"/>`;
+      }
+      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_ib"><feGaussianBlur stdDeviation="0.55"/></filter>`}<linearGradient id="${p}_b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.18 : 0.16}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0.02"/></linearGradient><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.30 : 0.26}"/><stop offset="60%" stop-color="${ink}" stop-opacity="${d ? 0.16 : 0.14}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0.03"/></linearGradient><clipPath id="${p}_cl"><path d="${frontD}"/></clipPath></defs><path d="${backD}" fill="url(#${p}_b)"${blurAttr(`${p}_ib`)}/><path d="${frontD}" fill="url(#${p}_t)"${blurAttr(`${p}_ib`)}/><path d="${crestD}" fill="none" stroke="${ink}" stroke-width="0.7" opacity="${d ? 0.34 : 0.28}"/><g clip-path="url(#${p}_cl)">${grains}</g></svg>`;
+
+      const stipple = cdStippleCorners(219, Math.round(220 * dotScale), ink, d ? '#F0F2F5' : '#40454B', d);
+      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_cb"><feGaussianBlur stdDeviation="2.4"/></filter>`}<radialGradient id="${p}_c1" cx="99%" cy="18%" r="15%"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.18 : 0.16}"/><stop offset="55%" stop-color="${ink}" stop-opacity="${d ? 0.05 : 0.04}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.14 : 0.12}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/><path d="M680,0 C704,10 718,6 740,22 L740,0 Z" fill="${ink}" opacity="${d ? 0.11 : 0.10}"${blurAttr(`${p}_cb`)}/><path d="M704,0 C718,10 728,16 740,14" fill="none" stroke="${ink}" stroke-width="1.2" opacity="${d ? 0.18 : 0.16}"${blurAttr(`${p}_cb`)}/>${stipple}</svg>`;
+    } else if (themeId === 'spring-blossom') {
+      const dPath = cdBuildUndulatingPath(CD_SPRING_PTS, 10.6, 19.4);
+      const crestD = cdBuildCrestStroke(CD_SPRING_PTS);
+      const r = cdMkRng(311);
+      let blades = '';
+      const cols = d ? ['#34D399', '#6EE7B7', '#10B981'] : ['#6AD289', '#4DB86E', '#8CE2A4'];
+      const bn = Math.round(86 * (lowSpec ? 0.7 : 1));
+      for (let i = 0; i < bn; i += 1) {
+        const x = 16 + (i / (bn - 1)) * 708 + (r() - 0.5) * 4;
+        const base = cdSampleY(CD_SPRING_PTS, x) + 1.8;
+        const h = (2.2 + r() * 3.2) * (x < 38 || x > 702 ? 0.70 : 1);
+        const lean = (r() - 0.44) * 3.4 + (x < 38 ? -1.4 : x > 702 ? 1.4 : 0);
+        const sw = (0.45 + r() * 0.35).toFixed(2);
+        blades += `<path d="M${x.toFixed(1)},${base.toFixed(1)} Q${(x + lean * 0.45).toFixed(1)},${(base - h * 0.6).toFixed(1)} ${(x + lean).toFixed(1)},${(base - h).toFixed(1)}" fill="none" stroke="${cols[i % 3]}" stroke-width="${sw}" stroke-linecap="round" opacity="${(0.36 + r() * 0.42).toFixed(2)}"/>`;
+      }
+      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#4ADE80' : '#9AE6B4'}" stop-opacity="${d ? 0.36 : 0.68}"/><stop offset="100%" stop-color="${d ? '#10B981' : '#DCFCE7'}" stop-opacity="${d ? 0.12 : 0.86}"/></linearGradient></defs><path d="${dPath}" fill="url(#${p}_t)" stroke="${d ? '#6EE7B7' : '#68C983'}" stroke-width="0.65" stroke-opacity="0.65"/><path d="${crestD}" fill="none" stroke="#FFFFFF" stroke-width="0.7" opacity="${d ? 0.25 : 0.62}"/>${blades}</svg>`;
+
+      const stipple = cdStippleCorners(319, Math.round(215 * dotScale), d ? '#C4B5FD' : '#A78BFA', d ? '#F9A8D4' : '#F472B6', d);
+      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs><radialGradient id="${p}_c1" cx="99%" cy="18%" r="16%"><stop offset="0%" stop-color="#C4B5FD" stop-opacity="${d ? 0.18 : 0.22}"/><stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${d ? '#6EE7B7' : '#86EFAC'}" stop-opacity="${d ? 0.14 : 0.20}"/><stop offset="100%" stop-color="#86EFAC" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/>${stipple}</svg>`;
+    } else if (themeId === 'summer-rain') {
+      const backD = cdBuildUndulatingPath(CD_RAIN_BACK, 10.6, 19.4);
+      const frontD = cdBuildUndulatingPath(CD_RAIN_FRONT, 10.6, 19.4);
+      const crestD = cdBuildCrestStroke(CD_RAIN_FRONT);
+      const r = cdMkRng(411);
+      let glints = '';
+      const gn = Math.round(90 * dotScale);
+      for (let i = 0; i < gn; i += 1) {
+        const x = 16 + r() * 708;
+        const topY = cdSampleY(CD_RAIN_FRONT, x);
+        const y = topY + 0.8 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
+        const rad = (0.28 + r() * 0.45).toFixed(2);
+        glints += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="#FFFFFF" opacity="${(0.24 + r() * 0.48).toFixed(2)}"/>`;
+      }
+      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#2DD4BF' : '#67E8F9'}" stop-opacity="${d ? 0.28 : 0.50}"/><stop offset="100%" stop-color="${d ? '#0EA5A4' : '#CCFBF1'}" stop-opacity="0.1"/></linearGradient><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#38BDF8' : '#7DD3FC'}" stop-opacity="${d ? 0.45 : 0.72}"/><stop offset="100%" stop-color="${d ? '#0EA5A4' : '#CCFBF1'}" stop-opacity="${d ? 0.16 : 0.86}"/></linearGradient><clipPath id="${p}_cl"><path d="${frontD}"/></clipPath></defs><path d="${backD}" fill="url(#${p}_b)"/><path d="${frontD}" fill="url(#${p}_t)" stroke="${d ? '#5EEAD4' : '#38BDF8'}" stroke-width="0.65" stroke-opacity="0.68"/><path d="${crestD}" fill="none" stroke="#FFFFFF" stroke-width="0.9" stroke-linecap="round" opacity="${d ? 0.42 : 0.84}"/><g clip-path="url(#${p}_cl)">${glints}</g></svg>`;
+
+      const r2 = cdMkRng(419);
+      const stipple = cdStippleCorners(420, Math.round(190 * dotScale), d ? '#5EEAD4' : '#38BDF8', '#FFFFFF', d);
+      let drops = '';
+      const dn = Math.round(24 * (lowSpec ? 0.65 : 1));
+      for (let i = 0; i < dn; i += 1) {
+        const dist = Math.pow(r2(), 1.85);
+        const x = 736 - dist * 74;
+        const y = 4 + Math.pow(r2(), 1.3) * 78;
+        const rad = (0.85 + r2() * 1.45 * (1 - dist * 0.5)).toFixed(2);
+        const op = ((1 - dist * 0.78) * (d ? 0.34 : 0.42)).toFixed(2);
+        drops += `<g opacity="${op}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${d ? 'rgba(153,246,228,0.14)' : 'rgba(224,247,250,0.65)'}" stroke="${d ? '#99F6E4' : '#0EA5A4'}" stroke-width="0.4"/><circle cx="${(x - rad * 0.3).toFixed(1)}" cy="${(y - rad * 0.3).toFixed(1)}" r="${(rad * 0.28).toFixed(2)}" fill="#FFFFFF"/></g>`;
+      }
+      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs><radialGradient id="${p}_c1" cx="99%" cy="18%" r="16%"><stop offset="0%" stop-color="${d ? '#2DD4BF' : '#7DD3FC'}" stop-opacity="${d ? 0.18 : 0.24}"/><stop offset="100%" stop-color="#7DD3FC" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/>${stipple}${drops}</svg>`;
+    } else if (themeId === 'autumn-maple') {
+      const dPath = cdBuildUndulatingPath(CD_MAPLE_PTS, 10.6, 19.4);
+      const crestD = cdBuildCrestStroke(CD_MAPLE_PTS);
+      const r = cdMkRng(511);
+      const leafPath = 'M0,-4.6 L1.1,-1.8 L4.0,-2.6 L2.1,-0.2 L4.2,1.3 L1.2,1.1 L0.6,2.6 L0,1.8 L-0.6,2.6 L-1.2,1.1 L-4.2,1.3 L-2.1,-0.2 L-4.0,-2.6 L-1.1,-1.8 Z';
+      const cols = d
+        ? ['#EA6A3A', '#F59E0B', '#D94826', '#FBBF24', '#C84B24']
+        : ['#E0582E', '#EE9628', '#C63F1E', '#F2B43E', '#D86028'];
+      let leaves = '';
+      const ln = Math.round(44 * (lowSpec ? 0.7 : 1));
+      for (let i = 0; i < ln; i += 1) {
+        const x = 18 + (i / (ln - 1)) * 704 + (r() - 0.5) * 8;
+        const y = cdSampleY(CD_MAPLE_PTS, x) + 1.6 + r() * 1.8;
+        const rot = -35 + r() * 70 + (x < 40 ? -18 : x > 700 ? 18 : 0);
+        const sc = (0.36 + r() * 0.26).toFixed(2);
+        leaves += `<path d="${leafPath}" transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${rot.toFixed(0)}) scale(${sc})" fill="${cols[i % cols.length]}" opacity="${(0.45 + r() * 0.38).toFixed(2)}"/>`;
+      }
+      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#EA580C' : '#FDBA74'}" stop-opacity="${d ? 0.34 : 0.66}"/><stop offset="100%" stop-color="${d ? '#9A3412' : '#FFEDD5'}" stop-opacity="${d ? 0.12 : 0.86}"/></linearGradient></defs><path d="${dPath}" fill="url(#${p}_t)" stroke="${d ? '#FB923C' : '#E88A4A'}" stroke-width="0.65" stroke-opacity="0.6"/><path d="${crestD}" fill="none" stroke="#FEF3C7" stroke-width="0.75" opacity="${d ? 0.32 : 0.72}"/>${leaves}</svg>`;
+
+      const stipple = cdStippleCorners(519, Math.round(215 * dotScale), d ? '#FB923C' : '#EA7430', d ? '#FDE68A' : '#F59E0B', d);
+      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs><radialGradient id="${p}_c1" cx="99%" cy="18%" r="16%"><stop offset="0%" stop-color="${d ? '#FB923C' : '#FDBA74'}" stop-opacity="${d ? 0.18 : 0.22}"/><stop offset="100%" stop-color="#FDBA74" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${d ? '#F59E0B' : '#FDE68A'}" stop-opacity="${d ? 0.14 : 0.20}"/><stop offset="100%" stop-color="#FDE68A" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/>${stipple}</svg>`;
+    } else {
+      // netease-red 及默认兜底：柔波声浪弧沿 & 丝绸五线谱
+      const dPath = cdBuildUndulatingPath(CD_MUSIC_PTS, 10.6, 19.4);
+      const crestD = cdBuildCrestStroke(CD_MUSIC_PTS);
+      const r = cdMkRng(111);
+      let dust = '';
+      const dn = Math.round(70 * dotScale);
+      for (let i = 0; i < dn; i += 1) {
+        const x = 16 + r() * 708;
+        const topY = cdSampleY(CD_MUSIC_PTS, x);
+        const y = topY + 0.8 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
+        const rad = (0.28 + r() * 0.46).toFixed(2);
+        const col = i % 3 === 0 ? (d ? '#F5C451' : '#D98A1A') : (d ? '#FFA3A3' : '#E04848');
+        dust += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${col}" opacity="${(0.16 + r() * 0.30).toFixed(2)}"/>`;
+      }
+      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#FF8080' : '#F48B8B'}" stop-opacity="${d ? 0.34 : 0.40}"/><stop offset="100%" stop-color="${d ? '#FF8080' : '#FCE8E8'}" stop-opacity="${d ? 0.08 : 0.76}"/></linearGradient><clipPath id="${p}_cl"><path d="${dPath}"/></clipPath></defs><path d="${dPath}" fill="url(#${p}_t)" stroke="${d ? '#FF9494' : '#EC6B6B'}" stroke-width="0.65" stroke-opacity="0.56"/><path d="${crestD}" fill="none" stroke="${d ? '#FCA5A5' : '#FFFFFF'}" stroke-width="0.85" opacity="${d ? 0.42 : 0.78}"/><g clip-path="url(#${p}_cl)" fill="none" stroke="${d ? '#FFA8A8' : '#DC3838'}" stroke-width="0.4" opacity="${d ? 0.36 : 0.30}"><path d="M10,14.2 C22,9.6 38,7.6 62,7.4 C190,6.2 310,8.4 430,7.0 C550,5.8 650,7.8 686,7.4 C708,7.8 722,9.8 730,14.2"/><path d="M10,15.8 C22,11.2 38,9.2 62,9.0 C190,7.8 310,10.0 430,8.6 C550,7.4 650,9.4 686,9.0 C708,9.4 722,11.4 730,15.8"/></g><g fill="${d ? '#FFA3A3' : '#D93838'}" opacity="${d ? 0.62 : 0.56}"><ellipse cx="142" cy="8.2" rx="1.5" ry="0.95" transform="rotate(-20 142 8.2)"/><path d="M143.3,7.9 V4.1 Q145.8,3.6 147.2,4.9" fill="none" stroke="${d ? '#FFA3A3' : '#D93838'}" stroke-width="0.72" stroke-linecap="round"/><ellipse cx="452" cy="7.4" rx="1.45" ry="0.95" transform="rotate(-20 452 7.4)"/><ellipse cx="459" cy="6.8" rx="1.45" ry="0.95" transform="rotate(-20 459 6.8)"/><path d="M453.2,7.1 V3.4 L460.2,2.9 V6.5" fill="none" stroke="${d ? '#FFA3A3' : '#D93838'}" stroke-width="0.7" stroke-linecap="round"/></g><g clip-path="url(#${p}_cl)">${dust}</g></svg>`;
+
+      let grooves = '';
+      for (let rad = 10; rad <= 46; rad += 3.6) {
+        grooves += `<circle cx="734" cy="12" r="${rad}" opacity="${Math.max(0.03, 0.22 - rad * 0.0040).toFixed(3)}"/>`;
+      }
+      const stipple = cdStippleCorners(119, Math.round(190 * dotScale), d ? '#FF9494' : '#E86868', d ? '#F5C451' : '#E5A93C', d);
+      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_fb"><feGaussianBlur stdDeviation="0.45"/></filter>`}<radialGradient id="${p}_c1" cx="99%" cy="18%" r="15%"><stop offset="0%" stop-color="${d ? '#FF7A7A' : '#F48A8A'}" stop-opacity="${d ? 0.18 : 0.18}"/><stop offset="100%" stop-color="#F48A8A" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><g fill="none" stroke="${d ? '#FFA8A8' : '#DC4848'}" stroke-width="0.42"${blurAttr(`${p}_fb`)}>${grooves}</g>${stipple}</svg>`;
+    }
+
+    const res = { topSvg, cornerSvg };
+    COMPOSER_DECOR_CACHE.set(key, res);
+    return res;
+  };
+
+  // 标记官方附着在输入框上的节日积雪/结霜装饰层（开启本插件「输入框边角纹理」时通过 CSS 隐藏，关闭时立即恢复）
+  const tagOfficialComposerDecor = (composer, innerCard) => {
+    const cr = composer.getBoundingClientRect();
+    if (!cr || cr.width < 120 || cr.height < 24) return;
+    const containers = [composer, innerCard, composer.parentElement].filter(Boolean);
+    const seen = new Set();
+    for (const parent of containers) {
+      const children = parent.children || [];
+      for (let i = 0; i < children.length; i += 1) {
+        const el = children[i];
+        if (!el || seen.has(el) || el === composer || el === innerCard) continue;
+        seen.add(el);
+        if (el.hasAttribute('data-atk-owned') || el.closest?.('[data-atk-owned="1"]')) continue;
+        if (el.contains(composer) || (innerCard && el.contains(innerCard))) continue;
+        if (el.querySelector?.('textarea, input, button, [contenteditable="true"], [role="textbox"]')) continue;
+        if ((el.textContent || '').trim().length > 0) continue;
+
+        const ident = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''} ${el.getAttribute('data-testid') || ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('alt') || ''} ${el.getAttribute('src') || ''}`;
+        if (OFFICIAL_COMPOSER_FX_RE.test(ident)) {
+          el.setAttribute('data-atk-official-composer-fx', '1');
+          continue;
+        }
+
+        let cs = null;
+        try { cs = getComputedStyle(el); } catch {}
+        if (!cs || (cs.position !== 'absolute' && cs.position !== 'fixed')) continue;
+        if (cs.pointerEvents !== 'none' && el.getAttribute('aria-hidden') !== 'true') continue;
+        const tag = (el.tagName || '').toUpperCase();
+        const hasGraphic = tag === 'SVG' || tag === 'CANVAS' || tag === 'IMG'
+          || Boolean(el.querySelector?.('svg, canvas, img'))
+          || (cs.backgroundImage && cs.backgroundImage !== 'none');
+        if (!hasGraphic) continue;
+
+        const r = el.getBoundingClientRect();
+        if (!r || r.width < 20 || r.height < 4) continue;
+        const isTopStrip = r.width >= cr.width * 0.38 && r.height <= 48 && r.bottom >= cr.top - 14 && r.top <= cr.top + 22;
+        const isFullOverlay = r.width >= cr.width * 0.55 && r.height >= cr.height * 0.55 && Math.abs(r.left - cr.left) <= 24 && Math.abs(r.top - cr.top) <= 24;
+        const isCornerOverlay = r.width >= 24 && r.height >= 24 && r.width <= cr.width * 0.65 && (
+          (r.right >= cr.right - 22 && r.top <= cr.top + 26) ||
+          (r.left <= cr.left + 22 && r.bottom >= cr.bottom - 26)
+        );
+        if (isTopStrip || isFullOverlay || isCornerOverlay) {
+          el.setAttribute('data-atk-official-composer-fx', '1');
+        }
+      }
+    }
+  };
+
+  const findComposerTargets = () => {
+    const raw = Array.from(document.querySelectorAll('.surface-composer, [data-side-panel-composer], [data-testid="side-question-tab-composer"]'));
+    const list = raw.length > 0 ? raw : Array.from(document.querySelectorAll('#antigravity\\.agentSidePanelInputBox, [id="antigravity.agentSidePanelInputBox"]'));
+    // 若存在嵌套命中，仅保留最内层的输入框外框，避免重复挂载两层
+    return list.filter((el) => {
+      if (el.closest?.('[data-atk-owned="1"]')) return false;
+      const r = el.getBoundingClientRect?.();
+      if (!r || r.width < 120 || r.height < 24) return false;
+      return !list.some((other) => other !== el && el.contains(other));
+    });
+  };
+
+  const clearComposerDecor = () => {
+    document.querySelectorAll('.atk-composer-top-art, .atk-composer-corner-art').forEach((el) => el.remove());
+    document.querySelectorAll('[data-atk-composer-host="1"]').forEach((el) => el.removeAttribute('data-atk-composer-host'));
+    document.querySelectorAll('[data-atk-composer-card-host="1"]').forEach((el) => el.removeAttribute('data-atk-composer-card-host'));
+  };
+
+  const syncComposerDecor = (theme, polarity, cfg) => {
+    if (disposed) return;
+    if (!theme || !polarity || !cfg || !cfg.composerDecor) {
+      clearComposerDecor();
+      return;
+    }
+    const lowSpec = Boolean(cfg.lowSpecMode);
+    const sig = `${theme.id}|${polarity}|${lowSpec ? 1 : 0}`;
+    const svgs = buildComposerDecorSvgs(theme.id, polarity, lowSpec);
+    const hosts = findComposerTargets();
+    const activeHosts = new Set(hosts);
+
+    // 清理已失效宿主上的残留节点
+    document.querySelectorAll('[data-atk-composer-host="1"]').forEach((el) => {
+      if (!activeHosts.has(el)) {
+        el.removeAttribute('data-atk-composer-host');
+        el.querySelectorAll(':scope > .atk-composer-top-art').forEach((n) => n.remove());
+      }
+    });
+
+    for (const host of hosts) {
+      const innerCard = host.querySelector(':scope > .surface-composer-card') || host.querySelector('.surface-composer-card') || host;
+      host.setAttribute('data-atk-composer-host', '1');
+      innerCard.setAttribute('data-atk-composer-card-host', '1');
+      tagOfficialComposerDecor(host, innerCard);
+
+      let topEl = host.querySelector(':scope > .atk-composer-top-art');
+      if (!topEl) {
+        topEl = markNode(document.createElement('div'));
+        topEl.className = 'atk-composer-top-art';
+        topEl.setAttribute('aria-hidden', 'true');
+        host.prepend(topEl);
+      }
+      if (topEl.getAttribute('data-atk-decor-sig') !== sig) {
+        topEl.innerHTML = svgs.topSvg;
+        topEl.setAttribute('data-atk-decor-sig', sig);
+      }
+
+      let cornerEl = innerCard.querySelector(':scope > .atk-composer-corner-art');
+      if (!cornerEl) {
+        cornerEl = markNode(document.createElement('div'));
+        cornerEl.className = 'atk-composer-corner-art';
+        cornerEl.setAttribute('aria-hidden', 'true');
+        innerCard.prepend(cornerEl);
+      }
+      if (cornerEl.getAttribute('data-atk-decor-sig') !== sig) {
+        cornerEl.innerHTML = svgs.cornerSvg;
+        cornerEl.setAttribute('data-atk-decor-sig', sig);
+      }
+    }
+  };
+
+  // ==========================================================================
+  // 主刷新循环
+  // ==========================================================================
+  const applyAll = () => {
+    if (disposed) return;
+    const html = document.documentElement;
+    const st = readState();
+    const cfg = readSettings();
+    const theme = findThemeById(st.themeId);
+    const polarity = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+    const strongContrast = detectNativeStrongContrast();
+    lastStrongContrast = strongContrast;
+
+    const visualSig = `${theme ? theme.id : ''}|${polarity || ''}|${strongContrast ? 1 : 0}`;
+    const isVisualSwap = Boolean(lastAppliedVisualSig && lastAppliedVisualSig !== visualSig);
+    lastAppliedVisualSig = visualSig;
+    if (isVisualSwap && !document.hidden) {
+      html.setAttribute('data-atk-switching', '1');
+      if (switchClearRaf) { cancelAnimationFrame(switchClearRaf); switchClearRaf = 0; }
+      if (switchClearTimer) { clearTimeout(switchClearTimer); switchClearTimer = 0; }
+      const clearSwitching = () => {
+        switchClearRaf = 0;
+        if (switchClearTimer) { clearTimeout(switchClearTimer); switchClearTimer = 0; }
+        if (!disposed && document.documentElement) document.documentElement.removeAttribute('data-atk-switching');
+      };
+      switchClearTimer = setTimeout(clearSwitching, 120);
+      switchClearRaf = requestAnimationFrame(() => {
+        switchClearRaf = requestAnimationFrame(clearSwitching);
+      });
+    }
+
+    syncFeatureAttributes(cfg);
+    ensureStyleTag('atk-base-style', BUNDLE.baseCss || '');
+
+    if (polarity && theme) {
+      html.setAttribute('data-atk-mode', polarity);
+      html.setAttribute('data-atk-theme-id', theme.id);
+      if (strongContrast) html.setAttribute('data-atk-contrast', 'strong');
+      else html.removeAttribute('data-atk-contrast');
+      // 兼容属性（供音乐律动 extras.css 使用）
+      html.setAttribute('data-ncm-theme', polarity);
+      ensureStyleTag('atk-theme-vars', buildThemeVarsCss(theme, polarity, strongContrast));
+      ensureStyleTag('atk-theme-extras', theme.extrasCss || '');
+    } else {
+      html.removeAttribute('data-atk-mode');
+      html.removeAttribute('data-atk-theme-id');
+      html.removeAttribute('data-atk-contrast');
+      html.removeAttribute('data-ncm-theme');
+      ensureStyleTag('atk-theme-vars', '');
+      ensureStyleTag('atk-theme-extras', '');
+    }
+
+    syncCurtainColor(theme, polarity);
+    syncSidecarTheme(theme, polarity, true);
+    syncOfficialHolidayState();
+    syncThemeExtras(theme, polarity, cfg);
+    syncPluginLogo(theme, polarity);
+    syncSidebarIcons(theme, polarity, cfg);
+    syncComposerDecor(theme, polarity, cfg);
+    syncModalOpenState();
+    tagOfficialContextRing();
+    ensureSettingsButtons(theme, polarity);
+    ensureSettingsPanel(true);
+    ensureDockBar(theme, polarity, cfg);
+    if (isVisualSwap && cfg.liveMetricsPill) updateLivePillText();
+  };
+
+  // 后台休眠 & 快捷键 & 外部点击关闭弹层
+  const syncHidden = () => {
+    if (disposed || !document.documentElement) return;
+    if (document.hidden) document.documentElement.setAttribute('data-atk-window-hidden', '1');
+    else document.documentElement.removeAttribute('data-atk-window-hidden');
+  };
+  const COMPOSER_FOCUS_SEL = '#antigravity\\.agentSidePanelInputBox, [id="antigravity.agentSidePanelInputBox"], .surface-composer';
+  const syncComposerFocus = () => {
+    if (disposed || !document.documentElement) return;
+    let focused = false;
+    if (document.hasFocus()) {
+      const composers = document.querySelectorAll(COMPOSER_FOCUS_SEL);
+      for (let i = 0; i < composers.length; i += 1) {
+        try {
+          if (composers[i].matches(':focus-within')) { focused = true; break; }
+        } catch {}
+      }
+      if (!focused) {
+        const ae = document.activeElement;
+        focused = Boolean(ae && ae !== document.body && ae.closest?.(COMPOSER_FOCUS_SEL));
+      }
+    }
+    if (focused) document.documentElement.setAttribute('data-atk-composer-focused', '1');
+    else document.documentElement.removeAttribute('data-atk-composer-focused');
+  };
+  addListener(document, 'focusin', syncComposerFocus, true);
+  addListener(document, 'focusout', () => { syncComposerFocus(); setTimeout(syncComposerFocus, 0); }, true);
+  addListener(document, 'pointerdown', () => setTimeout(syncComposerFocus, 0), true);
+  addListener(window, 'blur', () => {
+    if (!disposed && document.documentElement) document.documentElement.removeAttribute('data-atk-composer-focused');
+  });
+  addListener(window, 'focus', syncComposerFocus);
+  addListener(document, 'visibilitychange', () => { syncHidden(); syncComposerFocus(); });
+  const notifyRouteSwitch = () => {
+    if (disposed) return;
+    const cid = getCurrentConversationId();
+    if (cid !== lastLiveCid) {
+      lastLiveCid = cid;
+      lastLiveData = null;
+      officialQuotaStale = true;
+      if (officialQuotaCache && officialQuotaCache.context) {
+        officialQuotaCache = { ...officialQuotaCache, context: null };
+      }
+      if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+        try { window.__ATK_EXTRAS_REFRESH__({ conversationChanged: true, cid }); } catch {}
+      }
+      updateLivePillText();
+    }
+  };
+  addListener(window, 'popstate', notifyRouteSwitch);
+  addListener(window, 'hashchange', notifyRouteSwitch);
+  addListener(window, 'resize', positionDockBar);
+  syncHidden();
+  syncComposerFocus();
+
+  addListener(document, 'click', (ev) => {
+    if (liveCardPinned) {
+      const card = document.getElementById('atk-live-card');
+      const pill = document.getElementById('atk-live-pill');
+      if (!card?.contains(ev.target) && !pill?.contains(ev.target)) {
+        removeLiveCard();
+      }
+    }
+
+  });
+
+  addListener(document, 'keydown', (ev) => {
+    if (disposed) return;
+    if (ev.key === 'Escape' && document.getElementById('atk-stats-backdrop')) {
+      closeStatsModal();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && String(ev.key || '').toLowerCase() === 'm') {
+      ev.preventDefault();
+      if (document.getElementById('atk-stats-backdrop')) closeStatsModal();
+      else openStatsModal();
+    }
+  });
+
+  // 监听原生设置弹窗打开（按需挂载设置页开关按钮）
+  let obsTimer = 0;
+  const domObs = new MutationObserver(() => {
+    if (disposed || document.hidden || obsTimer) return;
+    const isStreaming = document.documentElement?.getAttribute('data-ncm-streaming') === '1';
+    obsTimer = setTimeout(() => {
+      obsTimer = 0;
+      if (!disposed && !document.hidden) {
+        const st = readState();
+        const theme = findThemeById(st.themeId);
+        const pol = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+        ensureSettingsButtons(theme, pol);
+        ensureSettingsPanel(false);
+        syncSidecarTheme(theme, pol, false);
+        syncPluginLogo(theme, pol);
+        syncSidebarIcons(theme, pol, readSettings());
+        syncModalOpenState();
+        tagOfficialContextRing();
+        if (document.querySelector('[data-radix-popper-content-wrapper], [data-slot="popover-content"]')) {
+          scanVisibleOfficialPopovers();
+        }
+      }
+    }, isStreaming ? 2400 : 900);
+  });
+  if (document.body) {
+    domObs.observe(document.body, { childList: true, subtree: true });
+  } else {
+    addListener(document, 'DOMContentLoaded', () => {
+      if (!disposed && document.body) {
+        domObs.observe(document.body, { childList: true, subtree: true });
+        applyAll();
+      }
+    });
+  }
+
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    addListener(mq, 'change', () => { if (!disposed && readState().mode === 'auto') applyAll(); });
+  } catch {}
+
+  // 响应 Sidecar iframe 加载完成握手，彻底消除首次打开统计面板漏收主题配色与主图标的竞态
+  if (IS_TOP_WINDOW) {
+    addListener(window, 'message', (ev) => {
+      if (disposed || !ev || !ev.data || ev.data.type !== 'atk-sidecar-ready') return;
+      const st = readState();
+      const theme = findThemeById(st.themeId);
+      const pol = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+      syncSidecarTheme(theme, pol, true);
+    });
+  }
+
+  // 监听 html 内联 style 变化，实时响应 Antigravity 原生「对比度：默认 / 强烈」切换
+  const htmlStyleObs = new MutationObserver((mutations) => {
+    if (disposed) return;
+    let checkStyle = false;
+    let checkHoliday = false;
+    for (let i = 0; i < mutations.length; i += 1) {
+      const name = String(mutations[i]?.attributeName || '');
+      if (!name || name.startsWith('data-atk-') || name.startsWith('data-ncm-')) continue;
+      if (name === 'style') checkStyle = true;
+      else if (HOLIDAY_ATTR_RE.test(name) || name === 'class') checkHoliday = true;
+    }
+    if (checkStyle) {
+      const nowStrong = detectNativeStrongContrast();
+      if (nowStrong !== lastStrongContrast) applyAll();
+    }
+    if (checkHoliday) syncOfficialHolidayState();
+  });
+  if (document.documentElement) {
+    htmlStyleObs.observe(document.documentElement, { attributes: true });
+  }
+
+  window.__ATK_DISPOSE__ = () => {
+    if (disposed) return;
+    disposed = true;
+    if (obsTimer) clearTimeout(obsTimer);
+    if (prefsPushTimer) clearTimeout(prefsPushTimer);
+    if (liveTimerId) clearInterval(liveTimerId);
+    if (dockAlignTimer) clearInterval(dockAlignTimer);
+    if (switchClearRaf) { cancelAnimationFrame(switchClearRaf); switchClearRaf = 0; }
+    domObs.disconnect();
+    htmlStyleObs.disconnect();
+    if (typeof activeExtrasDispose === 'function') {
+      try { activeExtrasDispose(); } catch {}
+    }
+    removeLiveCard();
+    closeStatsModal();
+    syncPluginLogo(null, null);
+    syncSidebarIcons(null, null, null);
+    for (const item of boundListeners) {
+      try { item.el.removeEventListener(item.type, item.fn, item.opts); } catch {}
+    }
+    document.querySelectorAll('[data-atk-owned="1"]').forEach((el) => el.remove());
+    document.querySelectorAll('[data-atk-official-ctx-ring="1"]').forEach((el) => el.removeAttribute('data-atk-official-ctx-ring'));
+    document.querySelectorAll('[data-atk-official-composer-fx="1"]').forEach((el) => el.removeAttribute('data-atk-official-composer-fx'));
+    clearComposerDecor();
+    const html = document.documentElement;
+    if (html) {
+      for (const a of ['data-atk-mode', 'data-atk-theme-id', 'data-atk-contrast', 'data-atk-modal-open', 'data-atk-official-holiday', 'data-atk-switching', 'data-ncm-theme', 'data-atk-window-hidden', 'data-atk-has-dock', 'data-atk-live-card-open', 'data-atk-composer-focused', 'data-atk-quota-probing', ...FEATURE_META.map((f) => f.attr)]) {
+        html.removeAttribute(a);
+      }
+    }
+  };
+
+  // 一次性清理旧版单主题残留的 localStorage 键，避免回退或长期残留脏数据
+  if (!lsGet('atk_legacy_ls_cleaned_v1')) {
+    try {
+      for (const k of ['ag_ncm_theme_mode', 'ag_ncm_hide_capsule', 'ag_ncm_eq_dock', 'ag_ncm_sound']) {
+        Storage.prototype.removeItem.call(localStorage, k);
+      }
+      lsSet('atk_legacy_ls_cleaned_v1', '1');
+    } catch {}
+  }
+
+  applyAll();
+
+  // 从固定端口 daemon 恢复持久化的主题与开关偏好（解决 Antigravity 每次重启随机端口导致 localStorage 丢失）
+  if (BUNDLE.prefsUrl) {
+    fetch(BUNDLE.prefsUrl, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((saved) => {
+        if (disposed || userMutatedPrefs || !saved || typeof saved !== 'object') return;
+        let changed = false;
+        if (saved.state && typeof saved.state === 'object' && saved.state.themeId) {
+          writeState(normalizeState(saved.state), true);
+          changed = true;
+        }
+        if (saved.settings && typeof saved.settings === 'object' && Object.keys(saved.settings).length > 0) {
+          writeSettings({ ...DEFAULT_SETTINGS, ...saved.settings }, true);
+          changed = true;
+        }
+        if (changed) applyAll();
+        else pushPrefsToDaemon();
+      })
+      .catch(() => {});
+  }
+})();

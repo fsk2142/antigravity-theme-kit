@@ -1,0 +1,17 @@
+{
+  "name": "antigravity-theme-kit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Antigravity 2.34+ / 2.38+ 轻量可扩展主题框架（core 底座 + themes 可插拔皮肤 + plugins 原生 Sidecar 律动统计，与任意汉化补丁零冲突共存）",
+  "scripts": {
+    "install-kit": "node install.mjs install",
+    "uninstall-kit": "node install.mjs uninstall",
+    "status": "node install.mjs status",
+    "inject": "node install.mjs inject",
+    "daemon": "node core/daemon.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
