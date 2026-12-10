@@ -21,7 +21,6 @@ const __dirname = path.dirname(__filename);
 
 const VERSION = '1.0.0';
 const INSTALL_DIR = path.join(os.homedir(), '.antigravity-theme-kit');
-const LEGACY_INSTALL_DIR = path.join(os.homedir(), '.antigravity-ncm-theme');
 const MANIFEST_FILE = path.join(INSTALL_DIR, '.kit-manifest.json');
 const PID_FILE = path.join(INSTALL_DIR, 'daemon.pid');
 const STOP_FILE = path.join(INSTALL_DIR, 'daemon.stop');
@@ -29,7 +28,6 @@ const LOG_FILE = path.join(INSTALL_DIR, 'daemon.log');
 const LNK_BACKUP_FILE = path.join(INSTALL_DIR, '.lnk-backups.json');
 const HOST_PLUGINS_DIR = path.join(os.homedir(), '.gemini', 'config', 'plugins');
 const NATIVE_PLUGIN_NAME = 'atk-rhythm-stats';
-const LEGACY_NATIVE_PLUGIN_DEST = path.join(HOST_PLUGINS_DIR, 'ncm-rhythm-stats');
 const NATIVE_PLUGIN_DEST = path.join(HOST_PLUGINS_DIR, NATIVE_PLUGIN_NAME);
 const DEFAULT_CDP_PORT = 9222;
 
@@ -38,7 +36,6 @@ const STARTUP_DIR =
     ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
     : '';
 const STARTUP_VBS = STARTUP_DIR ? path.join(STARTUP_DIR, 'AntigravityThemeKit.vbs') : '';
-const LEGACY_STARTUP_VBS = STARTUP_DIR ? path.join(STARTUP_DIR, 'AntigravityNcmTheme.vbs') : '';
 
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -207,42 +204,6 @@ function restoreWindowsShortcuts() {
 }
 
 
-// 互斥检测并自动清理上一代单主题插件 (~/.antigravity-ncm-theme)，防止双守护进程并发注入冲突
-function cleanupLegacySingleTheme() {
-  const result = { detected: false, killedPid: null, removedLive: false, removedVbs: false, removedDir: false };
-  const hasDir = fs.existsSync(LEGACY_INSTALL_DIR);
-  const hasVbs = Boolean(LEGACY_STARTUP_VBS && fs.existsSync(LEGACY_STARTUP_VBS));
-  if (!hasDir && !hasVbs) return result;
-  result.detected = true;
-
-  const legacyDaemon = path.join(LEGACY_INSTALL_DIR, 'ncm-daemon.mjs');
-  if (fs.existsSync(legacyDaemon)) {
-    try {
-      execFileSync(process.execPath, [legacyDaemon, '--remove'], { timeout: 8000, windowsHide: true, stdio: 'ignore' });
-      result.removedLive = true;
-    } catch {}
-  }
-
-  const legacyPidFile = path.join(LEGACY_INSTALL_DIR, 'daemon.pid');
-  if (fs.existsSync(legacyPidFile)) {
-    try {
-      const pid = Number(fs.readFileSync(legacyPidFile, 'utf8').trim());
-      if (isPidAlive(pid)) {
-        process.kill(pid, 'SIGTERM');
-        result.killedPid = pid;
-      }
-    } catch {}
-  }
-
-  if (hasVbs) {
-    try { fs.unlinkSync(LEGACY_STARTUP_VBS); result.removedVbs = true; } catch {}
-  }
-  if (hasDir) {
-    try { fs.rmSync(LEGACY_INSTALL_DIR, { recursive: true, force: true }); result.removedDir = true; } catch {}
-  }
-  return result;
-}
-
 // 镜像同步目录：先清空旧文件再复制，避免升级后废弃文件残留
 function syncDirMirror(src, dst) {
   if (fs.existsSync(dst)) {
@@ -277,11 +238,6 @@ function syncBundledThemes(srcThemesDir, dstThemesDir) {
 }
 
 function installNativeSidecarPlugin() {
-  try {
-    if (fs.existsSync(LEGACY_NATIVE_PLUGIN_DEST)) {
-      fs.rmSync(LEGACY_NATIVE_PLUGIN_DEST, { recursive: true, force: true });
-    }
-  } catch {}
   const srcDir = path.join(__dirname, 'plugins', NATIVE_PLUGIN_NAME);
   if (!fs.existsSync(srcDir)) return { installed: false };
   try {
@@ -349,7 +305,6 @@ function runDaemonFlag(flag) {
 }
 
 function cmdInstall() {
-  const legacyCleanup = cleanupLegacySingleTheme();
   stopDaemon();
   fs.mkdirSync(INSTALL_DIR, { recursive: true });
   syncDirMirror(path.join(__dirname, 'core'), path.join(INSTALL_DIR, 'core'));
@@ -373,7 +328,7 @@ function cmdInstall() {
     ok: true, action: 'install', version: VERSION, installDir: INSTALL_DIR,
     ...(nodeVersionWarning ? { nodeVersionWarning } : {}),
     daemonPid, watchdogEnabled: Boolean(startupInstalled), logFile: LOG_FILE,
-    legacyCleanup, nativePlugin, startupInstalled,
+    nativePlugin, startupInstalled,
     shortcutsPatched: shortcuts.patched, shortcutsAlreadyWithCdp: shortcuts.skipped,
     liveInject,
     tip: liveInject && liveInject.targetsFound > 0

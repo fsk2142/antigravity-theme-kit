@@ -1789,7 +1789,7 @@ ${tokenLines}
       sidebarRoot.querySelectorAll('a, button, [role="button"], [role="treeitem"]').forEach((row) => {
         if (row.closest?.('[data-atk-owned="1"]')) return;
         const t = String(row.textContent || '').trim();
-        if (t === '用量统计' || t === '云村律动统计' || (t.length <= 20 && (t.includes('用量统计') || t.includes('云村律动统计')))) {
+        if (t.length <= 20 && t.includes('用量统计')) {
           row.querySelectorAll('img').forEach((im) => imgs.add(im));
         }
       });
@@ -2967,16 +2967,6 @@ ${tokenLines}
       }
     }
   };
-
-  // 一次性清理旧版单主题残留的 localStorage 键，避免回退或长期残留脏数据
-  if (!lsGet('atk_legacy_ls_cleaned_v1')) {
-    try {
-      for (const k of ['ag_ncm_theme_mode', 'ag_ncm_hide_capsule', 'ag_ncm_eq_dock', 'ag_ncm_sound']) {
-        Storage.prototype.removeItem.call(localStorage, k);
-      }
-      lsSet('atk_legacy_ls_cleaned_v1', '1');
-    } catch {}
-  }
 
   applyAll();
 
