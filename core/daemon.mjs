@@ -615,6 +615,7 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
                   try { fs.rmSync(tmpFile, { force: true }); } catch {}
                   fs.writeFileSync(prefsFile, payloadStr, 'utf8');
                 }
+                if (parsed?.state?.themeId) { _payloadFileSig = ''; _payloadCache = null; }
                 res.writeHead(200); res.end('{"ok":true}');
               } catch (e) {
                 res.writeHead(400); res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
@@ -677,13 +678,23 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
 // 扫描 themes/<id>/ 目录，加载所有可插拔主题：
 //   - extras.js 先用 new Function 预检语法并包裹独立 try/catch，单主题出错绝不拖垮整个框架
 //   - theme.json 缺失字段自动以默认基线补齐并打印告警，杜绝生成 undefined 无效 CSS
+const LEGACY_THEME_ID_MAP = {
+  'netease-red': 'crimson-vinyl',
+  'meadow-soft': 'celadon-ink',
+  'spring-blossom': 'violet-bloom',
+  'summer-rain': 'willow-rain',
+  'autumn-maple': 'autumn-grove',
+  'winter-snow': 'snow-sled',
+};
+
+
 function scanThemes() {
   const themes = [];
-  const extrasScripts = [];
-  if (!fs.existsSync(THEMES_DIR)) return { themes, extrasScripts };
+  const extrasMap = new Map();
+  if (!fs.existsSync(THEMES_DIR)) return { themes, extrasMap };
   const dirs = fs.readdirSync(THEMES_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   // 优先读取各主题 theme.json 中的可选 order 字段，未配置时回退默认内置顺序 + 字母序，新增主题无需改动核心代码
-  const defaultOrder = ['netease-red', 'meadow-soft', 'spring-blossom', 'summer-rain', 'autumn-maple', 'winter-snow'];
+  const defaultOrder = ['crimson-vinyl', 'celadon-ink', 'violet-bloom', 'willow-rain', 'autumn-grove', 'snow-sled'];
   const readOrder = (dName) => {
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(THEMES_DIR, dName, 'theme.json'), 'utf8'));
@@ -743,7 +754,7 @@ function scanThemes() {
         try {
           // 语法预检：单主题脚本语法错误时仅跳过该主题，绝不破坏整个注入表达式
           new Function(rawJs);
-          extrasScripts.push(`try {
+          extrasMap.set(id, `try {
 ${rawJs}
 } catch (e) { console.warn('[ATK] extras "${id}" runtime error:', e); }`);
           hasValidJs = true;
@@ -770,7 +781,7 @@ ${rawJs}
       console.warn(`[ATK] 跳过无效主题目录 themes/${name}:`, err.message);
     }
   }
-  return { themes, extrasScripts };
+  return { themes, extrasMap };
 }
 
 let _payloadFileSig = '';
@@ -810,8 +821,10 @@ function loadPayload() {
   const ambientPath = path.join(__dirname, 'ambient.js');
   const ambientJs = fs.existsSync(ambientPath) ? fs.readFileSync(ambientPath, 'utf8') : '';
   const runtimeJs = fs.readFileSync(path.join(__dirname, 'runtime.js'), 'utf8');
-  const { themes, extrasScripts } = scanThemes();
+  const { themes, extrasMap } = scanThemes();
   const basePort = statsServerPort || 18765;
+  // 预加载全部 6 套主题的动效渲染器（各主题位图均已实现按需懒解码与切走释放，无额外显存常驻，切主题零延迟且无需动态注入）
+  const extrasCode = [...extrasMap.values()].join('\n');
   const bundle = {
     version: VERSION,
     baseCss,
@@ -822,13 +835,16 @@ function loadPayload() {
     prefsUrl: `http://127.0.0.1:${basePort}/atk-prefs`,
   };
   const bundleJson = JSON.stringify(bundle);
-  const extrasCode = extrasScripts.join('\n;\n');
   const hash = crypto.createHash('sha256').update(bundleJson).update('\n').update(ambientJs).update('\n').update(extrasCode).update('\n').update(runtimeJs).digest('hex').slice(0, 16);
 
   const expr = `(() => {
     if (window.__ATK_HASH__ === ${JSON.stringify(hash)} && document.getElementById('atk-base-style')) {
       return 'already';
     }
+    if (typeof window.__ATK_DISPOSE__ === 'function') {
+      try { window.__ATK_DISPOSE__(); } catch {}
+    }
+    window.__ATK_EXTRAS_REGISTRY__ = {};
     window.__ATK_BUNDLE__ = ${bundleJson};
     window.__ATK_HASH__ = ${JSON.stringify(hash)};
     ${ambientJs}
@@ -845,10 +861,15 @@ const REMOVE_EXPR = `(() => {
   if (typeof window.__ATK_DISPOSE__ === 'function') window.__ATK_DISPOSE__();
   delete window.__ATK_BUNDLE__;
   delete window.__ATK_HASH__;
+  delete window.__ATK_EXTRAS_REGISTRY__;
+  delete window.__ATK_AMBIENT_ENGINE__;
+  delete window.__ATK_EXTRAS_REFRESH__;
+  delete window.__ATK_DISPOSE__;
   return 'removed';
 })();`;
 
 let knownWorkingPorts = new Set();
+let activeExtraPorts = [];
 
 async function discoverActiveTargets(extraPorts, forceProcScan = false, scanAllPorts = true) {
   const probe = async (ports) => {
@@ -1001,6 +1022,7 @@ function acquirePidLock() {
 }
 
 async function runDaemon(extraPorts) {
+  activeExtraPorts = Array.isArray(extraPorts) ? extraPorts : [];
   logDaemon('INFO', `starting daemon v${VERSION} (node ${process.version}, platform ${process.platform})`);
 
   // 方案 B：捕获未处理异常与未处理 Promise 拒绝，写日志但不退出进程
@@ -1024,8 +1046,9 @@ async function runDaemon(extraPorts) {
     tickRunning = true;
     try {
       const next = loadPayload();
-      if (!cachedPayload || next.hash !== cachedPayload.hash) {
-        cachedPayload = next;
+      const hashChanged = !cachedPayload || next.hash !== cachedPayload.hash;
+      cachedPayload = next;
+      if (hashChanged) {
         injectedMap.clear();
         logDaemon('INFO', `payload loaded (hash=${next.hash}, themes=${next.themeCount})`);
       }

@@ -7,15 +7,15 @@
 ```text
 antigravity-theme-kit/
 ├── core/                      # 【L2 & L3 核心层】所有主题共享，新增主题无需修改
-│   ├── ambient.js             # 统一动效引擎：单 RAF 合并循环、多锚点工作池(eqPool)、缓进缓出、插件 iframe 避让、切对话 220ms 瞬停、1s 看门狗、提示音
+│   ├── ambient.js             # 统一动效引擎：智能限帧 RAF、多锚点工作池(eqPool)、12 槽位精灵缓存与显存回收、插件 iframe 避让、看门狗
 │   ├── runtime.js             # 运行时中枢：主题注册、明暗极性(light/dark/auto)、分组功能开关、底部胶囊与悬停自动额度刷新、原生设置栏挂载
 │   ├── base.css               # 全局结构样式：CSS 变量映射、功能开关门控、底部胶囊、悬浮卡片、设置面板
-│   ├── daemon.mjs             # 本地守护进程：自动扫描 themes/ 目录、语法预检、打包注入与本地偏好持久化
+│   ├── daemon.mjs             # 本地守护进程：扫描 themes/、单主题预加载注入、/atk-extras 按需下发、本地遥测与偏好持久化
 │   └── stats-reader.mjs       # 会话与 Token 用量遥测读取
 ├── themes/                    # 【L1 主题包层】每套主题完全自包含，即插即用
 │   └── <theme-id>/
 │       ├── theme.json         # 必填：名称、描述、可选 order 排序权重、iconSvg 图标、light/dark 双色表
-│       ├── extras.js          # 可选：约 100 行纯矢量绘制声明，挂接到 window.__ATK_AMBIENT_ENGINE__
+│       ├── extras.js          # 可选：主题专属动效脚本（支持巡游 parade 或自定义 drawCustomDock），挂接到 window.__ATK_AMBIENT_ENGINE__
 │       └── extras.css         # 可选：主题专属样式微调
 ├── plugins/                   # 【L4 扩展插件层】
 │   └── atk-rhythm-stats/      # 独立用量统计看板插件
@@ -25,12 +25,13 @@ antigravity-theme-kit/
 ## 2. 状态与功能开关规划
 
 - **主题与明暗正交解耦**：
-  - `themeId`：具体主题 ID（如 `netease-red`、`spring-blossom`）或 `native`（官方原版主题）。
+  - `themeId`：具体主题 ID（如 `crimson-vinyl`、`violet-bloom`）或 `native`（官方原版主题）。
   - `mode`：仅保留 `light`（默认）/ `dark` / `auto`（跟随系统），已彻底移除旧版 `mode: 'off'`；点击官方设置栏顶部原生明/暗/系统按钮时自动切换为 `themeId: 'native'`。
-- **12 项功能开关（按 3 组管理）**：
-  - **核心视觉动效**：`ambientFx`、`eqDock`、`sidebarEq`、`workspaceVinyl`、`playStopBtn`
+- **14 项功能开关（按 3 组管理）**：
+  - **核心视觉动效**：`ambientFx`、`eqDock`、`composerDecor`、`sidebarEq`、`workspaceVinyl`
   - **信息与用量展示**：`liveMetricsPill`、`mergeContextRing`、`capsuleQuotaInfo`、`officialQuota`、`rhythmStats`
-  - **兼容与声音**：`holidayAutoYield`、`completionSound`
+  - **信息与用量展示（含开关）**：`playStopBtn`、`liveMetricsPill`、`rhythmStats`、`capsuleQuotaInfo`、`officialQuota`
+  - **兼容与声音**：`mergeContextRing`、`holidayAutoYield`、`completionSound`、`lowSpecMode`
   - 新增开关只需在 `core/runtime.js` 的 `DEFAULT_SETTINGS` 与 `FEATURE_META`（指定 `group`）各加一行，并在 `core/base.css` 或 `core/ambient.js` 中读取对应 `data-atk-*` 属性即可。
 
 ## 3. 如何零改动核心代码新增一套主题（3 步）

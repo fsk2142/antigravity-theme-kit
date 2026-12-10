@@ -4,7 +4,7 @@
  * 集中管理全部 6 套主题的公共生命周期（彻底消除各主题重复代码）：
  *   1. 可靠工作状态检测（仅信可见未禁用的停止键与真实加载指示器，杜绝误判）
  *   2. 多锚点池（主窗口与任意子 Agent 面板各自独立运行输入框顶边 Q 版巡游小队）
- *   3. 严格统一巡游尺寸：领队高度 ~35px、随从高度 ~22px，切换主题零大小跳变
+ *   3. 支持多角色巡游小队（parade）与顶边自定义动画（drawCustomDock，如随机开花）
  *   4. 全局缓进缓出 + 左右 28px 边缘柔化淡入淡出
  *   5. 插件面板 iframe 自动避让（打开「用量统计」等插件面板时自动缓出停帧，零穿透）
  *   6. 会话切换感知与 220ms 切换暂停 + 独立 1s Watchdog 自恢复
@@ -264,7 +264,7 @@
           }
         }
         // 3B：倒序扫描全局轻量状态控件（空闲时降频至每 3 秒一次，降低全文档选择器开销）
-        if (!hasBgTask && (findWorkingComposers._bgTick = ((findWorkingComposers._bgTick || 0) + 1) % 2) === 1) {
+        if (!hasBgTask && (findWorkingComposers._bgTick = ((findWorkingComposers._bgTick || 0) + 1) % 3) === 1) {
           const controls = document.querySelectorAll(
             'button, [role="button"], [role="status"], [data-testid*="task" i], [data-testid*="background" i], [data-testid*="running" i], [data-testid*="process" i], [aria-label*="后台" i], [aria-label*="background" i]'
           );
@@ -353,7 +353,7 @@
     let autoCap30 = false;
     let slowFrames = 0;
     let fastFrames = 0;
-    // 巡游小队 & 足迹离屏精灵图集缓存（静态角色 1 帧，动态角色 4π 周期 32 帧懒烘焙，之后 100% 纯 drawImage 零渐变分配）
+    // 巡游小队 & 足迹离屏精灵图集缓存（静态角色 1 帧，动态角色 4π 周期 12 槽位、最高 1.5x 懒烘焙；切走或超限自动释放显存）
     const SPR_W = 68;
     const SPR_H = 64;
     const SPR_OX = 34;
@@ -362,8 +362,8 @@
     const FP_H = 12;
     const FP_OX = 9;
     const FP_OY = 6;
-    const ANIM_SLOTS = 48;
-    const ANIM_PERIOD = Math.PI * 4;
+    const ANIM_SLOTS = Math.max(1, Math.min(16, Number(spec.paradeSlots) || 12));
+    const ANIM_PERIOD = Number(spec.paradePeriod) > 0 ? Number(spec.paradePeriod) : (Math.PI * 4);
     const paradeSpriteCache = new Map();
     const actorIsStatic = isParadeMode
       ? spec.parade.map((a) => /^\s*(?:function\s*)?\([^,)]*,\s*_/.test(String(a.draw)))
@@ -381,7 +381,7 @@
         slot = Math.floor((norm / ANIM_PERIOD) * ANIM_SLOTS) % ANIM_SLOTS;
       }
       // 离屏超采样烘焙（非低配最低 1.5x、最高 2x），确保高光眼睛/渐变腮红/毛发细节在所有屏幕都像 Retina 矢量图般锐利
-      const bakeDpr = cachedLowSpec ? 1 : Math.min(2, Math.max(dpr, 1.5));
+      const bakeDpr = cachedLowSpec ? 1 : Math.min(1.5, Math.max(dpr, 1));
       const key = `${idx}|${dark ? 1 : 0}|${bakeDpr}|${slot}`;
       let cv = paradeSpriteCache.get(key);
       if (cv) return cv;
@@ -398,7 +398,10 @@
         const ready = actor.draw(c2, bakePhase, dark, rrect);
         if (ready === false) return cv;
       }
-      if (paradeSpriteCache.size > 360) paradeSpriteCache.clear();
+      if (paradeSpriteCache.size > 120) {
+        for (const oldCv of paradeSpriteCache.values()) { oldCv.width = 0; oldCv.height = 0; }
+        paradeSpriteCache.clear();
+      }
       paradeSpriteCache.set(key, cv);
       return cv;
     };
@@ -442,14 +445,14 @@
       }
       if (wsL !== wr.left) { wsL = wr.left; ambientCanvas.style.left = `${wr.left}px`; }
       if (wsT !== wr.top) { wsT = wr.top; ambientCanvas.style.top = `${wr.top}px`; }
-      const targetScale = cachedLowSpec ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.5);
+      const targetScale = cachedLowSpec ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.25);
       if (wsW !== wr.width || wsH !== wr.height || lastAmbScale !== targetScale) {
         wsW = wr.width;
         wsH = wr.height;
         lastAmbScale = targetScale;
         ambientCanvas.style.width = `${wr.width}px`;
         ambientCanvas.style.height = `${wr.height}px`;
-        // 正常 1x / 低配 0.75x 内部光栅缓冲（低配模式像素填充与 GPU 上传带宽直降 44%）
+        // 正常最高 1.25x / 低配 0.75x 内部光栅缓冲，兼顾清晰度与像素填充带宽
         const bw = Math.max(1, Math.round(wr.width * targetScale));
         const bh = Math.max(1, Math.round(wr.height * targetScale));
         if (ambientCanvas.width !== bw || ambientCanvas.height !== bh) {
@@ -492,7 +495,7 @@
     };
 
     const destroyAmbientCanvas = () => {
-      if (ambientCanvas) { ambientCanvas.remove(); ambientCanvas = null; ambientCtx = null; }
+      if (ambientCanvas) { ambientCanvas.width = 0; ambientCanvas.height = 0; ambientCanvas.remove(); ambientCanvas = null; ambientCtx = null; }
       particles = [];
       ambientAlpha = 0;
       wsVisible = false;
@@ -545,11 +548,10 @@
         cv.setAttribute('aria-hidden', 'true');
         cv.style.cssText = 'position:fixed;pointer-events:none;z-index:45;transform:translateZ(0);will-change:transform;contain:strict;';
         document.body.appendChild(cv);
-        const c2d = cv.getContext('2d');
+        const c2d = cv.getContext('2d', { alpha: true, desynchronized: true }) || cv.getContext('2d');
         entry = {
           canvas: cv,
           ctx: c2d,
-          items: [],
           paradeX: -24,
           paradePhase: 0,
           prints: [],
@@ -562,23 +564,10 @@
         };
         eqPool.set(anchor, entry);
         positionEqEntry(anchor, entry);
-        if (!isParadeMode && typeof spec.resetEq === 'function') {
-          const baseEq = spec.baseEqCount || 16;
-          const wantCnt = Math.min(28, Math.max(5, Math.round(baseEq * cachedDensity)));
-          entry.items = Array.from({ length: wantCnt }, () => spec.resetEq({}, entry.geomW, EQ_H, true));
-        }
       } else {
         entry.active = true;
         entry.graceUntil = now + EQ_GRACE_MS;
         positionEqEntry(anchor, entry);
-        if (!isParadeMode && typeof spec.resetEq === 'function') {
-          const baseEq = spec.baseEqCount || 16;
-          const wantCnt = Math.min(28, Math.max(5, Math.round(baseEq * cachedDensity)));
-          if (entry.items.length !== wantCnt) {
-            if (entry.items.length > wantCnt) entry.items.length = wantCnt;
-            while (entry.items.length < wantCnt) entry.items.push(spec.resetEq({}, entry.geomW, EQ_H, false));
-          }
-        }
       }
       return entry;
     };
@@ -702,19 +691,21 @@
       // 窗口可见期间无论是否聚焦均保持正常流畅帧率（仅最小化/隐藏由 document.hidden 彻底停帧）；
       // 仅在低配模式、滚动/打字 260ms 交互让步期或持续掉帧时做平滑降频
       const interacting = now < interactYieldUntil;
-      const minFrameMs = cachedLowSpec ? 40 : (interacting ? 40 : (autoCap30 ? 32 : 0));
+      const hasActiveDock = eqPool.size > 0;
+      // 严格对齐 60Hz 整数倍 vSync 节拍（15ms=60fps / 31ms=30fps / 48ms=20fps / 64ms=15fps），消除非整除掉帧抖动
+      const minFrameMs = !windowFocused ? 64 : (cachedLowSpec || interacting ? 48 : (autoCap30 ? 31 : (hasActiveDock ? 15 : 31)));
       if (minFrameMs > 0 && lastTs && ts - lastTs < minFrameMs) {
         rafId = requestAnimationFrame(frame);
         return;
       }
       const rawGap = lastTs ? (ts - lastTs) : 16.67;
-      if (!cachedLowSpec && !interacting && lastTs && rawGap < 120) {
+      if (windowFocused && !cachedLowSpec && !interacting && hasActiveDock && lastTs && rawGap < 120) {
         emaFrameMs = emaFrameMs * 0.88 + rawGap * 0.12;
         if (!autoCap30) {
-          if (emaFrameMs > 25) { slowFrames += 1; if (slowFrames >= 18) { autoCap30 = true; slowFrames = 0; } }
+          if (emaFrameMs > 28) { slowFrames += 1; if (slowFrames >= 18) { autoCap30 = true; slowFrames = 0; } }
           else slowFrames = Math.max(0, slowFrames - 1);
         } else {
-          if (rawGap <= 36) { fastFrames += 1; if (fastFrames >= 120) { autoCap30 = false; fastFrames = 0; emaFrameMs = 18; } }
+          if (rawGap <= 36) { fastFrames += 1; if (fastFrames >= 120) { autoCap30 = false; fastFrames = 0; emaFrameMs = 16.7; } }
           else fastFrames = 0;
         }
       }
@@ -776,7 +767,9 @@
           const nx = invW > 0 ? Math.abs(p.x * invW - 0.5) * 2 : 1;
           const edgeT = nx > 0.52 ? Math.min(1, (nx - 0.52) * 2.0833) : 0;
           const readZoneMul = 0.62 + 0.38 * edgeT * edgeT;
-          ambientCtx.globalAlpha = Math.min(1, (p.alpha || 0.36) * baseMul * readZoneMul * p._depthAlpha);
+          const pAlpha = Math.min(1, (p.alpha || 0.36) * baseMul * readZoneMul * p._depthAlpha);
+          if (pAlpha <= 0.015) { p._pr = 0; continue; }
+          ambientCtx.globalAlpha = pAlpha;
           const dsc = sc * p._depth;
           if (p.rot) {
             const c = Math.cos(p.rot) * dsc;
@@ -799,6 +792,8 @@
       // 2. 多锚点顶边巡游 / 跃出层
       for (const [anchor, entry] of eqPool.entries()) {
         if (!anchor.isConnected) {
+          entry.canvas.width = 0;
+          entry.canvas.height = 0;
           entry.canvas.remove();
           eqPool.delete(anchor);
           continue;
@@ -819,37 +814,8 @@
           entry.ctx.clearRect(0, 0, w, EQ_H);
           if (isParadeMode) {
             drawParadeSquad(entry.ctx, entry, w, spd);
-          } else if (typeof spec.drawEq === 'function') {
-            const items = entry.items;
-            const eqDt = spd * 0.55;
-            for (let i = 0; i < items.length; i += 1) {
-              const it = items[i];
-              if (it.delay > 0) { it.delay -= eqDt; continue; }
-              it.age = (it.age || 0) + eqDt;
-              it.x += (it.vx + Math.sin(it.age * 0.14 + (it.phase || 0)) * 0.25 * (it.sway || 0.4)) * eqDt;
-              it.y += it.vy * eqDt;
-              it.vy += (it.g || 0.11) * eqDt;
-              it.rot += (it.vrot || 0) * eqDt;
-              const maxA = it.maxAlpha || it.alpha || 0.85;
-              let pAlpha = maxA;
-              if (it.age < 4.5) pAlpha = (it.age / 4.5) * maxA;
-              else if (it.vy > 0 && it.y > EQ_H * 0.62) {
-                pAlpha = Math.max(0, maxA * (1 - (it.y - EQ_H * 0.62) / (EQ_H * 0.38)));
-              }
-              if (it.y > EQ_H + 8 || it.x < -16 || it.x > w + 16) {
-                spec.resetEq(it, w, EQ_H, false);
-                continue;
-              }
-              const alpha = Math.max(0, Math.min(1, pAlpha * entry.alpha));
-              if (alpha > 0.015) {
-                entry.ctx.save();
-                entry.ctx.globalAlpha = alpha;
-                entry.ctx.translate(it.x, it.y);
-                if (it.rot) entry.ctx.rotate(it.rot);
-                spec.drawEq(entry.ctx, it, cachedDark, rrect);
-                entry.ctx.restore();
-              }
-            }
+          } else if (typeof spec.drawCustomDock === 'function') {
+            spec.drawCustomDock(entry.ctx, entry, w, EQ_H, spd, cachedDark);
           }
         }
       }
@@ -863,7 +829,7 @@
     };
 
     const sync = () => {
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       const now = Date.now();
       const reduced = isReducedMotion();
       const pluginOpen = isPluginPanelVisible();

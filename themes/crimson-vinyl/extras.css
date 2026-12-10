@@ -1,4 +1,4 @@
-/* NetEase Red 专属轻量化点缀样式（侧栏双态/运行旋转、▶/❚❚ 键与通用微交互已统一上浮至 core/base.css） */
+/* 红韵留声 (crimson-vinyl) 专属轻量化点缀样式（侧栏双态/运行旋转、▶/❚❚ 键与通用微交互已统一上浮至 core/base.css） */
 
 html[data-atk-mode]:not(#__atk_s) :is(a.inline-pill[href^="file:"], a.inline-pill[href^="vscode-"], .inline-pill[data-uri^="file:"]) {
   background-color: var(--atk-code-inline) !important;

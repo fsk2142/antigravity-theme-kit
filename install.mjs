@@ -222,9 +222,26 @@ function syncBundledThemes(srcThemesDir, dstThemesDir) {
       if (Array.isArray(m.bundledThemes)) prevBundled = m.bundledThemes;
     } catch {}
   }
-  const nextBundled = fs.readdirSync(srcThemesDir, { withFileTypes: true })
+  const LEGACY_THEME_DIRS = new Set(['netease-red', 'meadow-soft', 'spring-blossom', 'summer-rain', 'autumn-maple', 'winter-snow']);
+  const allSrcDirs = fs.readdirSync(srcThemesDir, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name);
+  const hasRenamedThemes = allSrcDirs.some((n) => ['crimson-vinyl', 'celadon-ink', 'violet-bloom', 'willow-rain', 'autumn-grove', 'snow-sled'].includes(n));
+  const nextBundled = hasRenamedThemes ? allSrcDirs.filter((n) => !LEGACY_THEME_DIRS.has(n)) : allSrcDirs;
+
+  // 若本地源码目录覆盖安装了新名主题，顺手清理旧名主题目录防止重复注册
+  if (hasRenamedThemes) {
+    for (const legacyName of LEGACY_THEME_DIRS) {
+      const legacyDst = path.join(dstThemesDir, legacyName);
+      if (fs.existsSync(legacyDst)) {
+        try { fs.rmSync(legacyDst, { recursive: true, force: true }); } catch {}
+      }
+      const legacySrc = path.join(srcThemesDir, legacyName);
+      if (fs.existsSync(legacySrc)) {
+        try { fs.rmSync(legacySrc, { recursive: true, force: true }); } catch {}
+      }
+    }
+  }
 
   for (const oldName of prevBundled) {
     if (!nextBundled.includes(oldName)) {
