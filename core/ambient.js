@@ -632,15 +632,16 @@
         rafId = 0;
         return;
       }
-      // 自适应分级帧率：失焦 8fps 深度省电；低配/滚动打字交互期让步 24fps；老机掉帧自动稳锁 30fps；其余满血 60fps
+      // 窗口可见期间无论是否聚焦均保持正常流畅帧率（仅最小化/隐藏由 document.hidden 彻底停帧）；
+      // 仅在低配模式、滚动/打字 260ms 交互让步期或持续掉帧时做平滑降频
       const interacting = now < interactYieldUntil;
-      const minFrameMs = !windowFocused ? 125 : (cachedLowSpec ? 40 : (interacting ? 40 : (autoCap30 ? 32 : 0)));
+      const minFrameMs = cachedLowSpec ? 40 : (interacting ? 40 : (autoCap30 ? 32 : 0));
       if (minFrameMs > 0 && lastTs && ts - lastTs < minFrameMs) {
         rafId = requestAnimationFrame(frame);
         return;
       }
       const rawGap = lastTs ? (ts - lastTs) : 16.67;
-      if (windowFocused && !cachedLowSpec && !interacting && lastTs && rawGap < 120) {
+      if (!cachedLowSpec && !interacting && lastTs && rawGap < 120) {
         emaFrameMs = emaFrameMs * 0.88 + rawGap * 0.12;
         if (!autoCap30) {
           if (emaFrameMs > 25) { slowFrames += 1; if (slowFrames >= 18) { autoCap30 = true; slowFrames = 0; } }

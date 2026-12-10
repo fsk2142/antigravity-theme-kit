@@ -236,7 +236,7 @@ html[data-atk-live-pill="0"] .atk-live-pill { display: none !important; }
 html[data-atk-merge-ctx-ring="1"] [data-atk-official-ctx-ring="1"] { display: none !important; }
 html[data-atk-merge-ctx-ring="0"] .atk-dock-ctx-group { display: none !important; }
 html[data-atk-quota-probing="1"] [data-radix-popper-content-wrapper],
-html[data-atk-quota-probing="1"] [data-slot="popover-content"] { opacity: 0 !important; pointer-events: none !important; }
+html[data-atk-quota-probing="1"] [data-slot="popover-content"] { opacity: 0 !important; pointer-events: none !important; animation: none !important; transition: none !important; }
 
 /* 当用户关闭「官方额度条与额度信息」时，隐藏 Antigravity 原生额度条/额度提示 */
 html[data-atk-official-quota="0"]:not(#__atk_s) :is(

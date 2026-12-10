@@ -825,26 +825,42 @@ ${tokenLines}
       } catch {}
       let finished = false;
       let anyHit = false;
-      const findOwnQuotaPopover = () => {
+      const isPopClosing = (p) => {
+        if (!p || !p.isConnected) return true;
+        if (p.getAttribute('data-state') === 'closed') return true;
+        const inner = p.querySelector?.('[data-state]');
+        if (inner && inner.getAttribute('data-state') === 'closed') return true;
+        return false;
+      };
+      const findOwnQuotaPopover = (includeClosing = false) => {
         const ctrlId = btn.getAttribute('aria-controls');
         if (ctrlId) {
           const controlled = document.getElementById(ctrlId);
-          if (controlled && controlled.isConnected) return controlled;
+          if (controlled && controlled.isConnected && (includeClosing || !isPopClosing(controlled))) return controlled;
         }
         const pops = document.querySelectorAll('[data-radix-popper-content-wrapper], [data-slot="popover-content"]');
         for (let i = 0; i < pops.length; i += 1) {
           const p = pops[i];
           if (p.hasAttribute('data-atk-owned') || p.closest?.('[data-atk-owned="1"]')) continue;
+          if (!includeClosing && isPopClosing(p)) continue;
           const t = p.innerText || p.textContent || '';
           if (/上下文窗口|Context\s*Window|每周限额|5\s*小时限额|Weekly\s*limit|5[\s-]*hour\s*limit/i.test(t)) return p;
         }
         return null;
       };
-      const isBtnExpanded = () => (
+      const isBtnExplicitOpen = () => (
         btn.getAttribute('aria-expanded') === 'true'
         || btn.getAttribute('data-state') === 'open'
-        || Boolean(findOwnQuotaPopover())
       );
+      const isBtnExplicitClosed = () => (
+        btn.getAttribute('aria-expanded') === 'false'
+        || btn.getAttribute('data-state') === 'closed'
+      );
+      const isBtnExpanded = () => {
+        if (isBtnExplicitOpen()) return true;
+        if (isBtnExplicitClosed()) return false;
+        return Boolean(findOwnQuotaPopover(false));
+      };
       const finish = (ok) => {
         if (finished) return;
         finished = true;
@@ -853,19 +869,26 @@ ${tokenLines}
           try {
             btn.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerType: 'mouse' }));
             btn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
-            // 优先使用幂等 Escape 关闭 Radix Popover（绝不会像 pointerdown+click 那样把已关闭的弹层再次点开）
+            // 双重幂等关闭：Escape + 外部 pointerdown（绝不会把正在退场或已关闭的弹层再次翻转点开）
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+            if (document.body) {
+              document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true }));
+            }
           } catch {}
         };
-        if (isBtnExpanded()) closePopoverIdempotent();
+        if (isBtnExpanded() || findOwnQuotaPopover(false)) closePopoverIdempotent();
         const finalizeCloak = (attempt = 0) => {
-          if (attempt < 2 && isBtnExpanded()) {
-            // 若 Escape 未关闭，再单次 click 兜底（不叠加 pointerdown），并多等一拍确认关闭后再撤掉隐藏罩
-            try {
-              if (attempt === 0) btn.click();
-              else closePopoverIdempotent();
-            } catch {}
-            setTimeout(() => finalizeCloak(attempt + 1), 60);
+          const stillExplicitOpen = isBtnExplicitOpen();
+          const stillInDom = Boolean(findOwnQuotaPopover(true));
+          if (attempt < 6 && (stillExplicitOpen || stillInDom)) {
+            if (stillExplicitOpen) {
+              try {
+                // 仅当按钮属性明确仍为 open 且第 1 次幂等关闭未生效时，单次 click 兜底（正在退场时绝不 click！）
+                if (attempt === 1) btn.click();
+                else closePopoverIdempotent();
+              } catch {}
+            }
+            setTimeout(() => finalizeCloak(attempt + 1), 45);
             return;
           }
           try {
@@ -877,7 +900,7 @@ ${tokenLines}
           quotaProbing = false;
           resolve(ok);
         };
-        setTimeout(() => finalizeCloak(0), 55);
+        setTimeout(() => finalizeCloak(0), 50);
       };
       // 4 段渐进等待（150ms / 420ms / 800ms / 1200ms）：
       // 若数据较旧或强制刷新，只有检测到数值真实更新才在前 3 段提前收口，避免 120ms 一闪即关打断官方后端请求
