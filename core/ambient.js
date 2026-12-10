@@ -159,20 +159,81 @@
         }
       }
     }
+    const getMainVisibleComposer = () => {
+      const byId = document.getElementById('antigravity.agentSidePanelInputBox');
+      const mainBox = byId || document.querySelector(COMPOSER_SEL);
+      if (!mainBox) return null;
+      const mr = mainBox.getBoundingClientRect();
+      return (mr.width >= 160 && mr.height >= 24 && mr.bottom > 0 && mr.top < window.innerHeight) ? mainBox : null;
+    };
+
     if (found.length === 0) {
       const spinner = document.querySelector('[data-testid="agent-loading"], [data-testid="agent-message-bubble"] [data-testid="status-loading-spinner"]');
       if (spinner) {
         const sr = spinner.getBoundingClientRect();
         if (sr.width > 0 && sr.height > 0) {
-          const byId = document.getElementById('antigravity.agentSidePanelInputBox');
-          const mainBox = byId || document.querySelector(COMPOSER_SEL);
-          if (mainBox) {
-            const mr = mainBox.getBoundingClientRect();
-            if (mr.width >= 160 && mr.height >= 24 && mr.bottom > 0 && mr.top < window.innerHeight) {
-              found.push(mainBox);
+          const mainBox = getMainVisibleComposer();
+          if (mainBox) found.push(mainBox);
+        }
+      }
+    }
+
+    // 信号 3：后台任务/子任务运行中
+    // 避开全量聊天区 <span> 截断问题：1) 仅扫描输入框紧邻上方兄弟条带；2) 倒序扫描全局轻量控件/状态栏，排除对话气泡防误报
+    if (found.length === 0) {
+      const ZERO_TASK_RE = /(?:(?:^|\s)0\s*(?:个|tasks?|background)|已完成|completed|finished)/i;
+      const BG_TASK_RE = /(?:[1-9]\d*\s*(?:个(?:后台|子)任务(?:正在运行|运行中)?|个任务(?:正在运行|运行中)|个后台进程|tasks?\s*(?:running|in\s+background)|background\s+tasks?(?:\s+running)?|running\s+tasks?)|(?:后台任务|子任务)(?:正在运行|运行中)|正在后台运行|后台运行中|running\s+in\s+background)/i;
+      const CHAT_BUBBLE_SEL = '[data-atk-owned="1"], [data-testid="agent-message-bubble"], [data-testid="user-message-bubble"], .agy-user-bubble, .prose, pre, code, aside, nav, [role="navigation"], [data-testid*="sidebar" i]';
+      const isBgTaskEl = (el) => {
+        if (!el || el.childElementCount > 8 || el.getAttribute('aria-hidden') === 'true') return false;
+        const txt = String(el.textContent || '').trim();
+        const aria = String(el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+        const raw = aria ? `${txt} ${aria}`.trim() : txt;
+        if (!raw || raw.length > 96) return false;
+        if (
+          raw.indexOf('运行') === -1 && raw.indexOf('后台') === -1 &&
+          raw.indexOf('running') === -1 && raw.indexOf('Running') === -1 &&
+          raw.indexOf('background') === -1 && raw.indexOf('Background') === -1 &&
+          raw.indexOf('task') === -1 && raw.indexOf('Task') === -1
+        ) return false;
+        if (ZERO_TASK_RE.test(raw) || !BG_TASK_RE.test(raw)) return false;
+        if (el.closest?.(CHAT_BUBBLE_SEL)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
+      };
+      const mainBox = getMainVisibleComposer();
+      if (mainBox) {
+        let hasBgTask = false;
+        // 3A：优先检查输入框紧邻上方的兄弟容器（折叠式「N 个后台任务正在运行」栏，兼容 div/button/span）
+        const nearRoots = [
+          mainBox.previousElementSibling,
+          mainBox.parentElement?.previousElementSibling,
+          mainBox.parentElement?.parentElement?.previousElementSibling,
+        ].filter(Boolean);
+        for (let k = 0; k < nearRoots.length && !hasBgTask; k += 1) {
+          const root = nearRoots[k];
+          if (root.closest?.(CHAT_BUBBLE_SEL)) continue;
+          if (isBgTaskEl(root)) { hasBgTask = true; break; }
+          const sub = root.querySelectorAll('button, [role="button"], [role="status"], div, span');
+          const subLim = Math.min(sub.length, 48);
+          for (let j = 0; j < subLim; j += 1) {
+            if (isBgTaskEl(sub[j])) { hasBgTask = true; break; }
+          }
+        }
+        // 3B：倒序扫描界面控件与状态节点（输入框及底部状态栏位于 DOM 尾部，零聊天区 span 洪泛）
+        if (!hasBgTask) {
+          const controls = document.querySelectorAll(
+            'button, [role="button"], [role="status"], [data-testid*="task" i], [data-testid*="background" i], [data-testid*="running" i], [data-testid*="process" i], [aria-label*="后台" i], [aria-label*="background" i]'
+          );
+          const stopAt = Math.max(0, controls.length - 200);
+          for (let i = controls.length - 1; i >= stopAt; i -= 1) {
+            if (isBgTaskEl(controls[i])) {
+              hasBgTask = true;
+              break;
             }
           }
         }
+        if (hasBgTask) found.push(mainBox);
       }
     }
     return found;
@@ -227,6 +288,7 @@
     let cachedBlocked = false;
     let cachedLowSpec = false;
     let cachedHolidayYield = false;
+    let windowFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
 
     // 氛围飘落层
     let ambientCanvas = null;
@@ -238,8 +300,15 @@
     let wsL = -1;
     let wsT = -1;
     let wsVisible = false;
+    let lastAmbScale = 1;
     let lastAmbZ = '';
     let ambNeedFullClear = true;
+    // 老机流畅度护航：滚轮/滚动/打字期间 260ms 交互让步 + 掉帧自动稳锁 30fps
+    let interactYieldUntil = 0;
+    let emaFrameMs = 16.7;
+    let autoCap30 = false;
+    let slowFrames = 0;
+    let fastFrames = 0;
     // 巡游小队 & 足迹离屏精灵图集缓存（静态角色 1 帧，动态角色 4π 周期 32 帧懒烘焙，之后 100% 纯 drawImage 零渐变分配）
     const SPR_W = 56;
     const SPR_H = 58;
@@ -320,22 +389,27 @@
       }
       if (wsL !== wr.left) { wsL = wr.left; ambientCanvas.style.left = `${wr.left}px`; }
       if (wsT !== wr.top) { wsT = wr.top; ambientCanvas.style.top = `${wr.top}px`; }
-      if (wsW !== wr.width || wsH !== wr.height) {
+      const targetScale = cachedLowSpec ? 0.75 : 1;
+      if (wsW !== wr.width || wsH !== wr.height || lastAmbScale !== targetScale) {
         wsW = wr.width;
         wsH = wr.height;
+        lastAmbScale = targetScale;
         ambientCanvas.style.width = `${wr.width}px`;
         ambientCanvas.style.height = `${wr.height}px`;
-        // 背景半透飘落粒子使用 1x 渲染，高分屏下直接降低 55%+ 像素填充与合成开销
-        if (ambientCanvas.width !== wr.width || ambientCanvas.height !== wr.height) {
-          ambientCanvas.width = wr.width;
-          ambientCanvas.height = wr.height;
+        // 正常 1x / 低配 0.75x 内部光栅缓冲（低配模式像素填充与 GPU 上传带宽直降 44%）
+        const bw = Math.max(1, Math.round(wr.width * targetScale));
+        const bh = Math.max(1, Math.round(wr.height * targetScale));
+        if (ambientCanvas.width !== bw || ambientCanvas.height !== bh) {
+          ambientCanvas.width = bw;
+          ambientCanvas.height = bh;
         }
-        if (ambientCtx) ambientCtx.setTransform(1, 0, 0, 1, 0, 0);
+        if (ambientCtx) ambientCtx.setTransform(targetScale, 0, 0, targetScale, 0, 0);
         ambNeedFullClear = true;
       }
     };
 
-    const ensureAmbientCanvas = () => {
+    let ambRectTick = 0;
+    const ensureAmbientCanvas = (forceRect = false) => {
       if (typeof spec.drawAmbient !== 'function' || typeof spec.resetAmbient !== 'function') return;
       const baseCount = spec.baseAmbientCount || 15;
       const lowMul = cachedLowSpec ? 0.5 : 1;
@@ -351,10 +425,12 @@
         document.body.appendChild(ambientCanvas);
         ambientCtx = ambientCanvas.getContext('2d', { alpha: true, desynchronized: true }) || ambientCanvas.getContext('2d');
         syncAmbientRect();
+        ambRectTick = 0;
         particles = Array.from({ length: wantCount }, () => spec.resetAmbient({}, wsW, wsH, true));
       } else {
         if (lastAmbZ !== wantZ) { lastAmbZ = wantZ; ambientCanvas.style.zIndex = wantZ; }
-        syncAmbientRect();
+        ambRectTick = (ambRectTick + 1) % 4;
+        if (forceRect || !wsVisible || ambRectTick === 0) syncAmbientRect();
         if (particles.length !== wantCount) {
           if (particles.length > wantCount) { particles.length = wantCount; ambNeedFullClear = true; }
           while (particles.length < wantCount) particles.push(spec.resetAmbient({}, wsW, wsH, true));
@@ -455,7 +531,7 @@
         if (entry.canvas) entry.canvas.remove();
       }
       eqPool.clear();
-      if (document.documentElement) document.documentElement.removeAttribute('data-ncm-streaming');
+      if (document.documentElement) document.documentElement.removeAttribute('data-atk-streaming');
     };
 
     const ensureLoopRunning = () => {
@@ -556,14 +632,25 @@
         rafId = 0;
         return;
       }
-      // 自适应分级帧率：正常聚焦满血原生 60fps（无 VSync 丢帧抖动）；低配模式对齐 30fps；失焦降到 15fps 省电
-      const unfocused = typeof document.hasFocus === 'function' && !document.hasFocus();
-      const minFrameMs = unfocused ? 62 : (cachedLowSpec ? 30 : 0);
+      // 自适应分级帧率：失焦 8fps 深度省电；低配/滚动打字交互期让步 24fps；老机掉帧自动稳锁 30fps；其余满血 60fps
+      const interacting = now < interactYieldUntil;
+      const minFrameMs = !windowFocused ? 125 : (cachedLowSpec ? 40 : (interacting ? 40 : (autoCap30 ? 32 : 0)));
       if (minFrameMs > 0 && lastTs && ts - lastTs < minFrameMs) {
         rafId = requestAnimationFrame(frame);
         return;
       }
-      const dt = lastTs ? Math.min(2.0, Math.max(0.25, (ts - lastTs) / 16.67)) : 1;
+      const rawGap = lastTs ? (ts - lastTs) : 16.67;
+      if (windowFocused && !cachedLowSpec && !interacting && lastTs && rawGap < 120) {
+        emaFrameMs = emaFrameMs * 0.88 + rawGap * 0.12;
+        if (!autoCap30) {
+          if (emaFrameMs > 25) { slowFrames += 1; if (slowFrames >= 18) { autoCap30 = true; slowFrames = 0; } }
+          else slowFrames = Math.max(0, slowFrames - 1);
+        } else {
+          if (rawGap <= 36) { fastFrames += 1; if (fastFrames >= 120) { autoCap30 = false; fastFrames = 0; emaFrameMs = 18; } }
+          else fastFrames = 0;
+        }
+      }
+      const dt = lastTs ? Math.min(2.0, Math.max(0.25, rawGap / 16.67)) : 1;
       lastTs = ts;
       const spd = cachedSpeed * dt;
       tick += 0.02 * spd;
@@ -580,7 +667,8 @@
         const invW = w > 0 ? (1 / w) : 0;
         const baseMul = ambientAlpha * (cachedDark ? 0.48 : 0.42) * (cachedHolidayYield ? 0.55 : 1);
         const hasStep = typeof spec.stepAmbient === 'function';
-        ambientCtx.setTransform(1, 0, 0, 1, 0, 0);
+        const sc = lastAmbScale;
+        ambientCtx.setTransform(sc, 0, 0, sc, 0, 0);
         if (ambNeedFullClear) {
           ambientCtx.clearRect(0, 0, w, h);
           ambNeedFullClear = false;
@@ -615,18 +703,18 @@
           const readZoneMul = 0.62 + 0.38 * edgeT * edgeT;
           ambientCtx.globalAlpha = (p.alpha || 0.36) * baseMul * readZoneMul;
           if (p.rot) {
-            const c = Math.cos(p.rot);
-            const s = Math.sin(p.rot);
-            ambientCtx.setTransform(c, s, -s, c, p.x, p.y);
+            const c = Math.cos(p.rot) * sc;
+            const s = Math.sin(p.rot) * sc;
+            ambientCtx.setTransform(c, s, -s, c, p.x * sc, p.y * sc);
           } else {
-            ambientCtx.setTransform(1, 0, 0, 1, p.x, p.y);
+            ambientCtx.setTransform(sc, 0, 0, sc, p.x * sc, p.y * sc);
           }
           spec.drawAmbient(ambientCtx, p, cachedDark, rrect);
           p._px = Math.floor(p.x);
           p._py = Math.floor(p.y);
           p._pr = Math.ceil((p.size > 4 ? p.size * 2.2 : (p.size || 1) * 32) + 8);
         }
-        ambientCtx.setTransform(1, 0, 0, 1, 0, 0);
+        ambientCtx.setTransform(sc, 0, 0, sc, 0, 0);
         ambientCtx.globalAlpha = 1;
       } else if (!cachedWantAmbient && ambientAlpha <= 0.008 && ambientCanvas) {
         destroyAmbientCanvas();
@@ -746,13 +834,13 @@
       if (isStreamingNow) {
         if (!wasStreaming) streamingStartedAt = now;
         wasStreaming = true;
-        if (document.documentElement) document.documentElement.setAttribute('data-ncm-streaming', '1');
+        if (document.documentElement) document.documentElement.setAttribute('data-atk-streaming', '1');
       } else {
         if (wasStreaming && api.getSetting('completionSound') && (now - streamingStartedAt) >= 2000) {
           playCompletionChime();
         }
         wasStreaming = false;
-        if (document.documentElement) document.documentElement.removeAttribute('data-ncm-streaming');
+        if (document.documentElement) document.documentElement.removeAttribute('data-atk-streaming');
       }
 
       if (typeof spec.onSyncExtra === 'function') {
@@ -769,12 +857,16 @@
     const onVisibility = () => {
       if (disposed) return;
       lastTs = 0;
+      windowFocused = !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
       if (document.hidden) {
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       } else {
+        if (ambientCanvas) syncAmbientRect();
         sync();
       }
     };
+    const onFocus = () => { windowFocused = true; onVisibility(); };
+    const onBlur = () => { windowFocused = false; };
 
     const onResize = () => {
       if (disposed) return;
@@ -782,9 +874,14 @@
       for (const [anchor, entry] of eqPool.entries()) positionEqEntry(anchor, entry);
     };
 
+    const onUserInteract = () => { interactYieldUntil = Date.now() + 260; };
     window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('wheel', onUserInteract, { passive: true, capture: true });
+    document.addEventListener('scroll', onUserInteract, { passive: true, capture: true });
+    document.addEventListener('keydown', onUserInteract, { passive: true, capture: true });
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
 
     window.__ATK_EXTRAS_REFRESH__ = (opts) => {
       if (disposed) return;
@@ -824,8 +921,12 @@
       if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = 0; }
       if (switchResumeTimer) { clearTimeout(switchResumeTimer); switchResumeTimer = 0; }
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('wheel', onUserInteract, true);
+      document.removeEventListener('scroll', onUserInteract, true);
+      document.removeEventListener('keydown', onUserInteract, true);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
       destroyAmbientCanvas();
       clearEqPool();
       paradeSpriteCache.clear();

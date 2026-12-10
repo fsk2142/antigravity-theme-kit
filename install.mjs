@@ -2,7 +2,7 @@
 /**
  * Antigravity Theme Kit — 统一一键安装 / 卸载 / 状态检查器 (v1.0.0)
  *
- * 完整部署 core/ 底座 + themes/ 全部主题包 + plugins/ncm-rhythm-stats/ 官方 Sidecar 插件。
+ * 完整部署 core/ 底座 + themes/ 全部主题包 + plugins/atk-rhythm-stats/ 官方 Sidecar 插件。
  * 用法：
  *   node install.mjs install    # 一键安装并启动后台轻量 CDP 守护（含 Windows 看门狗）
  *   node install.mjs status     # 查看安装状态、已加载主题数与守护进程状态
@@ -28,7 +28,8 @@ const STOP_FILE = path.join(INSTALL_DIR, 'daemon.stop');
 const LOG_FILE = path.join(INSTALL_DIR, 'daemon.log');
 const LNK_BACKUP_FILE = path.join(INSTALL_DIR, '.lnk-backups.json');
 const HOST_PLUGINS_DIR = path.join(os.homedir(), '.gemini', 'config', 'plugins');
-const NATIVE_PLUGIN_NAME = 'ncm-rhythm-stats';
+const NATIVE_PLUGIN_NAME = 'atk-rhythm-stats';
+const LEGACY_NATIVE_PLUGIN_DEST = path.join(HOST_PLUGINS_DIR, 'ncm-rhythm-stats');
 const NATIVE_PLUGIN_DEST = path.join(HOST_PLUGINS_DIR, NATIVE_PLUGIN_NAME);
 const DEFAULT_CDP_PORT = 9222;
 
@@ -276,6 +277,11 @@ function syncBundledThemes(srcThemesDir, dstThemesDir) {
 }
 
 function installNativeSidecarPlugin() {
+  try {
+    if (fs.existsSync(LEGACY_NATIVE_PLUGIN_DEST)) {
+      fs.rmSync(LEGACY_NATIVE_PLUGIN_DEST, { recursive: true, force: true });
+    }
+  } catch {}
   const srcDir = path.join(__dirname, 'plugins', NATIVE_PLUGIN_NAME);
   if (!fs.existsSync(srcDir)) return { installed: false };
   try {

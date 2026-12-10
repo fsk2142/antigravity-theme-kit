@@ -33,9 +33,9 @@ html[data-atk-mode]:not(#__atk_s):not(#__atk_s2) :is(
 }
 
 /* 网页控制开孔时自动隐身所有悬浮自绘胶囊与弹层 */
-body[data-has-browser-hole="true"] :is(.atk-dock-bar, .atk-live-pill, .ncm-eq-dock, .atk-eq-canvas),
-body[data-has-drawer-browser-hole="true"] :is(.atk-dock-bar, .atk-live-pill, .ncm-eq-dock, .atk-eq-canvas),
-body[data-has-three-layer-browser-hole="true"] :is(.atk-dock-bar, .atk-live-pill, .ncm-eq-dock, .atk-eq-canvas) {
+body[data-has-browser-hole="true"] :is(.atk-dock-bar, .atk-live-pill, .atk-eq-canvas),
+body[data-has-drawer-browser-hole="true"] :is(.atk-dock-bar, .atk-live-pill, .atk-eq-canvas),
+body[data-has-three-layer-browser-hole="true"] :is(.atk-dock-bar, .atk-live-pill, .atk-eq-canvas) {
   display: none !important;
 }
 
@@ -171,7 +171,7 @@ html[data-atk-mode]:not(#__atk_s):not(#__atk_s2) [data-slot="toggle-group"][data
 /* ============================================================================
  * 4. 细粒度功能开关 CSS 门控（官方额度条、频谱条、侧栏律动条、实时胶囊、后台休眠）
  * ============================================================================ */
-html[data-atk-eq-dock="0"] :is(.ncm-eq-dock, .atk-eq-canvas) { display: none !important; }
+html[data-atk-eq-dock="0"] .atk-eq-canvas { display: none !important; }
 html[data-atk-composer-decor="0"] :is(.atk-composer-top-art, .atk-composer-corner-art) { display: none !important; }
 html[data-atk-mode][data-atk-composer-decor="1"] [data-atk-official-composer-fx="1"] {
   opacity: 0 !important;
@@ -197,15 +197,17 @@ html[data-atk-mode][data-atk-composer-decor="1"] [data-atk-composer-card-host="1
 }
 .atk-composer-top-art {
   position: absolute;
-  left: 6px;
-  right: 6px;
-  top: -11px;
-  height: 20px;
+  left: 0;
+  right: 0;
+  top: -14px;
+  height: 26px;
   pointer-events: none;
-  z-index: 2;
+  z-index: 1;
   overflow: visible;
+  contain: layout style;
 }
-.atk-composer-top-art svg {
+.atk-composer-top-art svg,
+.atk-composer-top-art canvas {
   width: 100%;
   height: 100%;
   display: block;
@@ -218,8 +220,10 @@ html[data-atk-mode][data-atk-composer-decor="1"] [data-atk-composer-card-host="1
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
+  contain: layout style;
 }
-.atk-composer-corner-art svg {
+.atk-composer-corner-art svg,
+.atk-composer-corner-art canvas {
   width: 100%;
   height: 100%;
   display: block;
@@ -227,7 +231,7 @@ html[data-atk-mode][data-atk-composer-decor="1"] [data-atk-composer-card-host="1
 html[data-atk-holiday-yield="1"][data-atk-official-holiday="1"] #atk-ambient-canvas { z-index: 18 !important; }
 html[data-atk-switching="1"] *, html[data-atk-switching="1"] *::before, html[data-atk-switching="1"] *::after { transition: none !important; }
 html[data-atk-modal-open="1"] .atk-live-card { opacity: 0 !important; pointer-events: none !important; }
-html[data-atk-sidebar-eq="0"] :is(.ncm-mini-eq, .atk-running-icon) { display: none !important; }
+html[data-atk-sidebar-eq="0"] .atk-running-icon { display: none !important; }
 html[data-atk-live-pill="0"] .atk-live-pill { display: none !important; }
 html[data-atk-merge-ctx-ring="1"] [data-atk-official-ctx-ring="1"] { display: none !important; }
 html[data-atk-merge-ctx-ring="0"] .atk-dock-ctx-group { display: none !important; }
@@ -247,7 +251,7 @@ html[data-atk-official-quota="0"]:not(#__atk_s) :is(
 }
 
 /* 后台窗口动画休眠（含 Antigravity 2.38.0+ 三层 shimmer 轨道 .shimmer-text-track） */
-html[data-atk-window-hidden="1"] :is(.atk-spin, .atk-icon-spin, .atk-icon-sway, .atk-running-icon svg, .atk-live-dot, .ncm-vinyl, .ncm-vinyl-spin, .ncm-eq-bar, .ncm-eq-col, .ncm-mini-eq span, .ncm-settle-pulse, [data-ncm-now-playing="1"], [data-atk-now-playing="1"], [data-testid*="tool-call"], .shimmer-text-track, .shimmer-text-track *) {
+html[data-atk-window-hidden="1"] :is(.atk-spin, .atk-icon-spin, .atk-icon-sway, .atk-running-icon svg, .atk-live-dot, [data-atk-now-playing="1"], [data-testid*="tool-call"], .shimmer-text-track, .shimmer-text-track *) {
   animation-play-state: paused !important;
 }
 
@@ -374,7 +378,7 @@ html[data-atk-live-pill="1"] .atk-live-dot {
   animation-duration: 2.8s;
 }
 
-html[data-ncm-streaming="1"] .atk-qc-disc .atk-vinyl-rotor {
+html[data-atk-streaming="1"] .atk-qc-disc .atk-vinyl-rotor {
   animation-duration: 2.4s;
 }
 
@@ -968,14 +972,15 @@ body[data-has-three-layer-browser-hole="true"] .atk-live-card {
   50% { transform: rotate(6deg) scale(1.06); }
 }
 
+/* 纯 GPU 合成 opacity 呼吸动画（替代每帧触发 CPU Paint 的 box-shadow / border-color 动画） */
 @keyframes atk-playing-pulse {
-  0%, 100% { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 38%, transparent); }
-  50% { box-shadow: inset 3px 0 0 var(--atk-accent, var(--primary, #1A73E8)); }
+  0%, 100% { opacity: 0.78; }
+  50% { opacity: 1; }
 }
 
 @keyframes atk-tool-pulse {
-  0%, 100% { border-left-color: color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 34%, transparent); }
-  50% { border-left-color: var(--atk-accent, var(--primary, #1A73E8)); }
+  0%, 100% { opacity: 0.80; }
+  50% { opacity: 1; }
 }
 
 @keyframes atk-settle-ring {
@@ -1019,12 +1024,12 @@ body[data-has-three-layer-browser-hole="true"] .atk-live-card {
 }
 
 .atk-live-pill:hover .atk-qc-core.atk-icon-spin,
-html[data-ncm-streaming="1"] .atk-qc-core.atk-icon-spin {
+html[data-atk-streaming="1"] .atk-qc-core.atk-icon-spin {
   animation-duration: 2.8s;
 }
 
 .atk-live-pill:hover .atk-qc-core.atk-icon-sway,
-html[data-ncm-streaming="1"] .atk-qc-core.atk-icon-sway {
+html[data-atk-streaming="1"] .atk-qc-core.atk-icon-sway {
   animation-duration: 1.5s;
 }
 
@@ -1239,7 +1244,7 @@ html[data-atk-mode][data-atk-play-btn="1"]:not(#__atk_s):not(#__atk_s2) :is(
 }
 
 /* 位点 12：全主题共享微交互（思考/工具呼吸边、新建按钮光晕、模型选择器悬停、点赞弹跳、文本选中） */
-html[data-atk-mode]:not(#__atk_s) :is([data-testid="worked-for-collapsible"], [data-ncm-thinking-hdr="1"]) {
+html[data-atk-mode]:not(#__atk_s) [data-testid="worked-for-collapsible"] {
   border-left: 2px solid color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 50%, transparent) !important;
   padding-left: 8px !important;
 }
@@ -1303,7 +1308,7 @@ html[data-atk-mode]:not(#__atk_s) :is(
   animation: atk-heart-pop 0.28s ease;
 }
 
-html[data-atk-mode]:not(#__atk_s) .ncm-settle-pulse {
+html[data-atk-mode]:not(#__atk_s) .atk-settle-pulse {
   animation: atk-settle-ring 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1327,10 +1332,14 @@ html[data-atk-low-spec="1"] .atk-stats-backdrop {
 }
 
 html[data-atk-low-spec="1"] :is(
-  .atk-qc-core.atk-icon-sway,
+  .atk-qc-core,
+  .atk-running-icon svg,
   [data-atk-now-playing="1"],
   [data-testid*="tool-call"],
   .atk-live-dot
 ) {
   animation: none !important;
+}
+html[data-atk-low-spec="1"] :is(.atk-live-card, .atk-stats-modal, .surface-composer) {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12) !important;
 }

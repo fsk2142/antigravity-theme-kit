@@ -228,7 +228,7 @@
     return false;
   };
 
-  // 将 theme.json 的浅/暗令牌编译为完整的 CSS 变量块（同时兼容 --atk-*、--ncm-* 与 Antigravity 原生变量，并响应原生高对比度）
+  // 将 theme.json 的浅/暗令牌编译为完整的 CSS 变量块（统一使用 --atk-* 与 Antigravity 原生变量，并响应原生高对比度）
   const themeVarsCssCache = new Map();
   const buildThemeVarsCss = (theme, polarity, strongContrast = false) => {
     const rawP = theme && theme[polarity];
@@ -311,43 +311,11 @@
   color-scheme: ${polarity} !important;
 ${tokenLines}
 
-  /* 兼容 --ncm-* 别名（供云村红等主题 extras.css 直接复用） */
-  --ncm-red: var(--atk-accent);
-  --ncm-red-deep: var(--atk-accent-deep);
-  --ncm-red-hover: var(--atk-accent-hover);
-  --ncm-red-link: var(--atk-accent-link);
-  --ncm-red-think: var(--atk-accent-link);
-  --ncm-red-soft: var(--atk-accent-soft);
-  --ncm-red-soft-alpha: var(--atk-accent-soft-alpha);
-  --ncm-red-bubble: var(--atk-bubble);
-  --ncm-red-bubble-hi: var(--atk-bubble-hi);
   --bg-layer-0: var(--atk-bg0);
   --bg-layer-1: var(--atk-bg1);
   --bg-layer-2: var(--atk-bg2);
   --bg-layer-3: var(--atk-bg3);
   --bg-layer-4: var(--atk-bg4);
-  --ncm-sidebar-bg: var(--atk-sidebar);
-  --ncm-sidebar-active: var(--atk-sidebar-active);
-  --ncm-card-bg: var(--atk-card);
-  --ncm-popover-bg: var(--atk-popover);
-  --ncm-border-1: var(--atk-border1);
-  --ncm-border-2: var(--atk-border2);
-  --ncm-border-3: var(--atk-border3);
-  --ncm-border-4: var(--atk-border4);
-  --ncm-text-1: var(--atk-text1);
-  --ncm-text-2: var(--atk-text2);
-  --ncm-text-3: var(--atk-text3);
-  --ncm-text-4: var(--atk-text4);
-  --ncm-text-5: var(--atk-text5);
-  --ncm-code-block-bg: var(--atk-code-block);
-  --ncm-code-banner-bg: var(--atk-code-banner);
-  --ncm-code-inline-bg: var(--atk-code-inline);
-  --ncm-scrollbar: var(--atk-scrollbar);
-  --ncm-composer-bg: var(--atk-composer-bg);
-  --ncm-composer-border: var(--atk-composer-border);
-  --ncm-composer-bezel: var(--atk-composer-bezel);
-  --ncm-composer-bezel-edge: var(--atk-composer-bezel-edge);
-  --ncm-composer-highlight: var(--atk-composer-highlight);
 
   /* 映射 Antigravity 原生核心变量 */
   --background: var(--atk-bg0) !important;
@@ -431,8 +399,8 @@ ${tokenLines}
   let lastSidecarSig = '';
   const syncSidecarTheme = (theme, polarity, force = false) => {
     if (!IS_TOP_WINDOW) return;
-    const iframes = document.querySelectorAll('iframe');
-    if (iframes.length === 0) { lastSidecarSig = ''; return; }
+    const iframes = document.getElementsByTagName('iframe');
+    if (!iframes || iframes.length === 0) { lastSidecarSig = ''; return; }
     const sig = `${theme ? theme.id : ''}|${polarity || 'auto'}|${iframes.length}`;
     if (!force && sig === lastSidecarSig) return;
     lastSidecarSig = sig;
@@ -445,7 +413,7 @@ ${tokenLines}
       iconMotion: theme ? (theme.iconMotion || 'sway') : 'sway',
       fontFamily: (() => { try { return getComputedStyle(document.body).fontFamily || ''; } catch { return ''; } })(),
       vars: p ? {
-        bg0: p.bg0, card: p.card, layer3: p.bg3, border1: p.border1, border2: p.border2,
+        bg0: p.bg0, bg1: p.bg1, card: p.card, layer2: p.bg2 || p.bg1, layer3: p.bg3, border1: p.border1, border2: p.border2,
         text1: p.text1, text2: p.text2, text3: p.text3, text4: p.text4,
         accent: p.accent, accentDeep: p.accentDeep, gold: p.gold,
         chartCache: p.chartCache, chartIn: p.chartUncached, chartOut: p.chartOutput,
@@ -465,7 +433,8 @@ ${tokenLines}
     const html = document.documentElement;
     if (!html) return;
     for (const f of FEATURE_META) {
-      html.setAttribute(f.attr, settings[f.key] ? '1' : '0');
+      const want = settings[f.key] ? '1' : '0';
+      if (html.getAttribute(f.attr) !== want) html.setAttribute(f.attr, want);
     }
   };
 
@@ -622,6 +591,7 @@ ${tokenLines}
   let lastAutoQuotaProbeAt = 0;
   let officialQuotaStale = false;
   let lastKnownTurnSig = '';
+  let autoQuotaTimer = 0;
 
   try {
     const rawQ = lsGet(LS_OFFICIAL_QUOTA_KEY);
@@ -633,10 +603,13 @@ ${tokenLines}
 
   const saveOfficialQuota = (snap) => {
     if (!snap || (!snap.context && (!snap.quotas || snap.quotas.length === 0))) return;
+    const nowTs = Date.now();
+    const hasNewQuotas = Boolean(snap.quotas && snap.quotas.length > 0);
     officialQuotaCache = {
-      ts: Date.now(),
+      ts: nowTs,
+      quotaTs: hasNewQuotas ? nowTs : (officialQuotaCache?.quotaTs || 0),
       context: snap.context || officialQuotaCache?.context || null,
-      quotas: (snap.quotas && snap.quotas.length > 0) ? snap.quotas : (officialQuotaCache?.quotas || []),
+      quotas: hasNewQuotas ? snap.quotas : (officialQuotaCache?.quotas || []),
     };
     try { lsSet(LS_OFFICIAL_QUOTA_KEY, JSON.stringify(officialQuotaCache)); } catch {}
   };
@@ -784,7 +757,9 @@ ${tokenLines}
   };
 
   const scanVisibleOfficialPopovers = () => {
-    const pops = document.querySelectorAll('[data-radix-popper-content-wrapper], [data-slot="popover-content"], [role="dialog"], [role="tooltip"]');
+    const pops = document.querySelectorAll(
+      '[data-radix-popper-content-wrapper], [data-slot="popover-content"], [role="dialog"], [role="tooltip"], [data-testid*="quota" i], [data-testid*="usage" i]'
+    );
     for (let i = 0; i < pops.length; i += 1) {
       const p = pops[i];
       if (p.hasAttribute('data-atk-owned') || p.closest?.('[data-atk-owned="1"]')) continue;
@@ -797,17 +772,35 @@ ${tokenLines}
     return false;
   };
 
-  // 静默同步官方额度与上下文细分（悬停即自动触发，多段轮询等待官方原生弹层就绪后立即关闭，零闪屏）
+  const triggerOfficialBtn = (btn) => {
+    try {
+      // 强制布局生效，避免 display:none -> inline-flex 同一帧点击被 Radix 忽略
+      void btn.offsetWidth;
+      btn.click();
+    } catch {}
+  };
+
+  // 静默同步官方额度与上下文细分（悬停即自动触发，给足官方异步刷新窗口，有变化提前收口，零闪屏）
   const probeOfficialQuotaSilently = (opts = false) => {
     if (disposed || quotaProbing || !IS_TOP_WINDOW) return Promise.resolve(false);
     const force = opts === true || Boolean(opts && opts.force);
     const maxAgeMs = (opts && typeof opts === 'object' && Number.isFinite(opts.maxAgeMs)) ? opts.maxAgeMs : 4000;
     const now = Date.now();
     const hasQuotas = Boolean(officialQuotaCache && Array.isArray(officialQuotaCache.quotas) && officialQuotaCache.quotas.length > 0);
-    if (!force && !officialQuotaStale && hasQuotas && (now - (officialQuotaCache.ts || 0)) < maxAgeMs) {
+    // 先免费尝试被动读取当前已经打开的官方弹层/用量面板
+    if (scanVisibleOfficialPopovers() && !force) {
+      officialQuotaStale = false;
+    }
+    const quotaRefTs = officialQuotaCache?.quotaTs || (hasQuotas ? (officialQuotaCache?.ts || 0) : 0);
+    const cacheAge = quotaRefTs ? (now - quotaRefTs) : Number.MAX_SAFE_INTEGER;
+    if (!force && !officialQuotaStale && hasQuotas && cacheAge < maxAgeMs) {
       return Promise.resolve(true);
     }
     if (!force && (now - lastAutoQuotaProbeAt) < 2500) {
+      return Promise.resolve(hasQuotas);
+    }
+    // 非强制自动探测时，若用户正打开着其他原生菜单/弹窗（如模型选择、权限下拉），直接跳过，绝不误隐或误关用户菜单
+    if (!force && document.querySelector('[role="dialog"]:not([data-atk-owned="1"]), [data-radix-popper-content-wrapper]:not([data-atk-owned="1"]), [data-slot="popover-content"]:not([data-atk-owned="1"])')) {
       return Promise.resolve(hasQuotas);
     }
     const btn = tagOfficialContextRing();
@@ -815,56 +808,108 @@ ${tokenLines}
     quotaProbing = true;
     lastAutoQuotaProbeAt = now;
     const prevQuotaSig = JSON.stringify(officialQuotaCache?.quotas || []);
+    const wantFreshWait = force || officialQuotaStale || cacheAge >= maxAgeMs;
     const html = document.documentElement;
     const wasHiddenAttr = html?.getAttribute('data-atk-merge-ctx-ring');
     return new Promise((resolve) => {
       try {
         if (html) {
           html.setAttribute('data-atk-quota-probing', '1');
-          if (wasHiddenAttr === '1') { btn.style.setProperty('display', 'inline-flex', 'important'); btn.style.setProperty('opacity', '0', 'important'); }
+          if (wasHiddenAttr === '1') {
+            btn.style.setProperty('display', 'inline-flex', 'important');
+            btn.style.setProperty('opacity', '0', 'important');
+            btn.style.setProperty('pointer-events', 'auto', 'important');
+          }
         }
-        btn.click();
+        triggerOfficialBtn(btn);
       } catch {}
       let finished = false;
+      let anyHit = false;
+      const findOwnQuotaPopover = () => {
+        const ctrlId = btn.getAttribute('aria-controls');
+        if (ctrlId) {
+          const controlled = document.getElementById(ctrlId);
+          if (controlled && controlled.isConnected) return controlled;
+        }
+        const pops = document.querySelectorAll('[data-radix-popper-content-wrapper], [data-slot="popover-content"]');
+        for (let i = 0; i < pops.length; i += 1) {
+          const p = pops[i];
+          if (p.hasAttribute('data-atk-owned') || p.closest?.('[data-atk-owned="1"]')) continue;
+          const t = p.innerText || p.textContent || '';
+          if (/上下文窗口|Context\s*Window|每周限额|5\s*小时限额|Weekly\s*limit|5[\s-]*hour\s*limit/i.test(t)) return p;
+        }
+        return null;
+      };
+      const isBtnExpanded = () => (
+        btn.getAttribute('aria-expanded') === 'true'
+        || btn.getAttribute('data-state') === 'open'
+        || Boolean(findOwnQuotaPopover())
+      );
       const finish = (ok) => {
         if (finished) return;
         finished = true;
         if (ok) officialQuotaStale = false;
-        try { btn.click(); } catch {}
-        setTimeout(() => {
+        const closePopoverIdempotent = () => {
+          try {
+            btn.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerType: 'mouse' }));
+            btn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+            // 优先使用幂等 Escape 关闭 Radix Popover（绝不会像 pointerdown+click 那样把已关闭的弹层再次点开）
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+          } catch {}
+        };
+        if (isBtnExpanded()) closePopoverIdempotent();
+        const finalizeCloak = (attempt = 0) => {
+          if (attempt < 2 && isBtnExpanded()) {
+            // 若 Escape 未关闭，再单次 click 兜底（不叠加 pointerdown），并多等一拍确认关闭后再撤掉隐藏罩
+            try {
+              if (attempt === 0) btn.click();
+              else closePopoverIdempotent();
+            } catch {}
+            setTimeout(() => finalizeCloak(attempt + 1), 60);
+            return;
+          }
           try {
             btn.style.removeProperty('display');
             btn.style.removeProperty('opacity');
+            btn.style.removeProperty('pointer-events');
             if (html) html.removeAttribute('data-atk-quota-probing');
           } catch {}
           quotaProbing = false;
           resolve(ok);
-        }, 45);
+        };
+        setTimeout(() => finalizeCloak(0), 55);
       };
-      // 多段轮询（120ms / 280ms / 460ms），既能秒读已就绪弹层，也能等官方异步更新完再读
-      setTimeout(() => {
-        if (disposed) { finish(false); return; }
-        const ok1 = scanVisibleOfficialPopovers();
-        const sig1 = JSON.stringify(officialQuotaCache?.quotas || []);
-        if (ok1 && officialQuotaCache?.quotas?.length > 0 && (!officialQuotaStale || sig1 !== prevQuotaSig)) {
-          finish(true);
+      // 4 段渐进等待（150ms / 420ms / 800ms / 1200ms）：
+      // 若数据较旧或强制刷新，只有检测到数值真实更新才在前 3 段提前收口，避免 120ms 一闪即关打断官方后端请求
+      const scheduleDelays = [150, 270, 380, 400];
+      const runStep = (idx) => {
+        if (disposed || finished) { finish(false); return; }
+        const ok = scanVisibleOfficialPopovers();
+        if (ok) anyHit = true;
+        const hasQ = Boolean(officialQuotaCache?.quotas?.length > 0);
+        const curSig = JSON.stringify(officialQuotaCache?.quotas || []);
+        const changed = hasQ && curSig !== prevQuotaSig;
+        if (idx === 0 && !ok && !isBtnExpanded()) {
+          try {
+            // 仅补发 pointerdown+pointerup（不叠加 click 避免二次翻转把刚打开的弹层立刻关掉）
+            btn.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, pointerType: 'mouse' }));
+            btn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+            btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true }));
+            btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true }));
+          } catch {}
+        }
+        // 若补发点击后第 2 轮仍未打开任何官方弹层，提前终止避免白等 800ms
+        if (idx === 1 && !anyHit && !ok && !isBtnExpanded()) {
+          finish(false);
           return;
         }
-        setTimeout(() => {
-          if (disposed) { finish(false); return; }
-          const ok2 = scanVisibleOfficialPopovers();
-          const sig2 = JSON.stringify(officialQuotaCache?.quotas || []);
-          if (ok2 && officialQuotaCache?.quotas?.length > 0 && (!officialQuotaStale || sig2 !== prevQuotaSig)) {
-            finish(true);
-            return;
-          }
-          setTimeout(() => {
-            if (disposed) { finish(false); return; }
-            const ok3 = scanVisibleOfficialPopovers();
-            finish(Boolean(ok1 || ok2 || ok3));
-          }, 180);
-        }, 160);
-      }, 120);
+        if ((hasQ && changed) || (hasQ && !wantFreshWait) || idx >= scheduleDelays.length - 1) {
+          finish(Boolean(anyHit || ok));
+          return;
+        }
+        setTimeout(() => runStep(idx + 1), scheduleDelays[idx + 1]);
+      };
+      setTimeout(() => runStep(0), scheduleDelays[0]);
     });
   };
 
@@ -1208,7 +1253,7 @@ ${tokenLines}
     }
     const t = d.turn || {};
     const fmtInt = (v) => Number(v || 0).toLocaleString('en-US');
-    const isStreaming = document.documentElement?.getAttribute('data-ncm-streaming') === '1';
+    const isStreaming = document.documentElement?.getAttribute('data-atk-streaming') === '1';
     const turnCacheVal = Number(t.cacheRate || 0);
     const turnCacheStr = turnCacheVal.toFixed(2);
     const sessCacheStr = Number(d.cacheHitRate || 0).toFixed(2);
@@ -1274,7 +1319,8 @@ ${tokenLines}
                   </div>`).join('')}
               </div>`).join('')}</div>`
           : `<div class="atk-lc-quota-empty">${quotaProbing ? '正在自动读取官方实时额度…' : '悬停查看将自动同步官方额度'}</div>`;
-        const ageSec = officialQuotaCache?.ts ? Math.max(0, Math.round((Date.now() - officialQuotaCache.ts) / 1000)) : -1;
+        const quotaRefTs = officialQuotaCache?.quotaTs || (qList.length > 0 ? (officialQuotaCache?.ts || 0) : 0);
+        const ageSec = quotaRefTs ? Math.max(0, Math.round((Date.now() - quotaRefTs) / 1000)) : -1;
         const syncLabel = quotaProbing
           ? '更新中…'
           : (ageSec < 0 ? '自动同步' : (ageSec < 15 ? '刚刚更新' : (ageSec < 60 ? `${ageSec}秒前` : `${Math.floor(ageSec / 60)}分钟前`)));
@@ -1342,9 +1388,13 @@ ${tokenLines}
         syncBtn.onclick = (e) => {
           e.stopPropagation();
           syncBtn.textContent = '更新中…';
-          probeOfficialQuotaSilently({ force: true }).then(() => {
+          probeOfficialQuotaSilently({ force: true }).then((ok) => {
             refreshCardView(lastLiveData);
             updateLivePillText();
+            if (!ok) {
+              const sb = card.querySelector('[data-atk-sync-quota="1"]');
+              if (sb) sb.textContent = '未检测到官方入口 · 重试';
+            }
           });
         };
       }
@@ -1355,12 +1405,17 @@ ${tokenLines}
     const cfgNow = readSettings();
     if (cfgNow.capsuleQuotaInfo || cfgNow.mergeContextRing) {
       const syncBtn = card.querySelector('[data-atk-sync-quota="1"]');
-      if (syncBtn && (officialQuotaStale || !officialQuotaCache?.ts || (Date.now() - officialQuotaCache.ts) >= 4000)) {
+      const qTsNow = officialQuotaCache?.quotaTs || 0;
+      if (syncBtn && (officialQuotaStale || !qTsNow || (Date.now() - qTsNow) >= 4000)) {
         syncBtn.textContent = '更新中…';
       }
-      probeOfficialQuotaSilently({ maxAgeMs: 4000 }).then(() => {
+      probeOfficialQuotaSilently({ maxAgeMs: 4000 }).then((ok) => {
         if (card.isConnected) {
           refreshCardView(lastLiveData);
+          if (!ok) {
+            const sb = card.querySelector('[data-atk-sync-quota="1"]');
+            if (sb) sb.textContent = '未同步 · 点击重试';
+          }
         }
       });
     }
@@ -1380,7 +1435,7 @@ ${tokenLines}
     const pill = document.getElementById('atk-live-pill');
     if (!pill || document.hidden || !readSettings().liveMetricsPill) return;
     const now = Date.now();
-    const isStreaming = document.documentElement?.getAttribute('data-ncm-streaming') === '1';
+    const isStreaming = document.documentElement?.getAttribute('data-atk-streaming') === '1';
     if (isStreaming) lastStreamingAt = now;
     const cardOpen = Boolean(document.getElementById('atk-live-card'));
     // 纯空闲且未打开详情卡时自动放宽到 12s 轮询；流式期/流式刚结束 20s 内/悬停卡片时保持 4s 高灵敏
@@ -1446,6 +1501,25 @@ ${tokenLines}
     const turnSig = `${d.cid || ''}:${d.turns || 0}:${d.calls || 0}`;
     if (lastKnownTurnSig && turnSig !== lastKnownTurnSig) {
       officialQuotaStale = true;
+      const cfgQ = readSettings();
+      if (IS_TOP_WINDOW && !isStreaming && !document.hidden && (cfgQ.capsuleQuotaInfo || cfgQ.mergeContextRing)) {
+        const lastQTs = officialQuotaCache?.quotaTs || 0;
+        if (!quotaProbing && (Date.now() - lastQTs) >= 12000 && !document.querySelector('[role="dialog"], [data-radix-popper-content-wrapper]')) {
+          if (autoQuotaTimer) clearTimeout(autoQuotaTimer);
+          autoQuotaTimer = setTimeout(() => {
+            autoQuotaTimer = 0;
+            if (disposed || document.hidden || quotaProbing) return;
+            if (document.documentElement?.getAttribute('data-atk-streaming') === '1') return;
+            probeOfficialQuotaSilently({ maxAgeMs: 12000 }).then((ok) => {
+              if (!ok) return;
+              const openCard = document.getElementById('atk-live-card');
+              if (openCard && openCard.isConnected && typeof openCard.__atkRefreshView === 'function') {
+                openCard.__atkRefreshView(lastLiveData);
+              }
+            });
+          }, 1600);
+        }
+      }
     }
     lastKnownTurnSig = turnSig;
     const card = document.getElementById('atk-live-card');
@@ -1683,7 +1757,9 @@ ${tokenLines}
     }
     if (hasModal) {
       if (modalClearTimer) { clearTimeout(modalClearTimer); modalClearTimer = 0; }
-      document.documentElement.setAttribute('data-atk-modal-open', '1');
+      if (document.documentElement.getAttribute('data-atk-modal-open') !== '1') {
+        document.documentElement.setAttribute('data-atk-modal-open', '1');
+      }
       removeLiveCard();
     } else if (document.documentElement.hasAttribute('data-atk-modal-open') && !modalClearTimer) {
       modalClearTimer = setTimeout(() => {
@@ -1707,7 +1783,7 @@ ${tokenLines}
     if (tagged.length === 0 && sig === lastPluginLogoSig && nowTs - lastPluginLogoMissTs < 4000) return;
     const imgs = new Set();
     tagged.forEach((im) => imgs.add(im));
-    document.querySelectorAll('img[src*="ncm-rhythm-stats"], img[src*="logo.svg"]').forEach((im) => imgs.add(im));
+    document.querySelectorAll('img[src*="atk-rhythm-stats"], img[src*="logo.svg"]').forEach((im) => imgs.add(im));
     if (imgs.size === 0) {
       const sidebarRoot = document.querySelector('.bg-sidebar, aside, nav') || document.body;
       sidebarRoot.querySelectorAll('a, button, [role="button"], [role="treeitem"]').forEach((row) => {
@@ -1751,7 +1827,8 @@ ${tokenLines}
     const wantWs = active && settings && settings.workspaceVinyl && (theme.workspaceIconOpenSvg || theme.workspaceIconClosedSvg);
     const wantRun = active && settings && settings.sidebarEq;
 
-    document.querySelectorAll('button[data-testid="project-header"]').forEach((hdr) => {
+    const sbRoot = document.querySelector('.bg-sidebar, aside, nav') || document;
+    sbRoot.querySelectorAll('button[data-testid="project-header"]').forEach((hdr) => {
       const iconWrap = hdr.querySelector('[data-testid="project-header-icon"], [data-project-icon="folder"]');
       if (!iconWrap) return;
       if (!wantWs) {
@@ -1802,11 +1879,10 @@ ${tokenLines}
   let switchClearRaf = 0;
   let switchClearTimer = 0;
 
-
   // ==========================================================================
-  // 输入框贴弧顶沿 + 边角氛围纹理（纯静态 SVG 缓存，零帧率开销；开启时互斥覆盖官方节日积雪/结霜）
+  // 输入框贴弧顶沿 + 边角氛围纹理（1:1 真实 CSS 像素 Canvas 2D 渲染 + ResizeObserver 防抖）
+  // 彻底消除宽窗非等比拉伸变形与椭圆微粒，将 577 个 SVG DOM 节点压减为 2 个 GPU 合成 Canvas
   // ==========================================================================
-  const COMPOSER_DECOR_CACHE = new Map();
   const OFFICIAL_COMPOSER_FX_RE = /(?:snow|frost|icicle|winter|holiday|festiv|seasonal|xmas|christmas)/i;
   const cdMkRng = (seed) => {
     let s = seed >>> 0;
@@ -1816,267 +1892,614 @@ ${tokenLines}
     };
   };
 
-  const cdShoulderDrop = (x) => {
-    const span = 42;
-    if (x < span) { const t = 1 - x / span; return t * t * 9.0; }
-    if (x > 740 - span) { const t = 1 - (740 - x) / span; return t * t * 9.0; }
-    return 0;
-  };
-
-  const cdBuildUndulatingPath = (pts, baseY = 10.6, tipY = 19.4) => {
-    let d = `M0,${tipY} C8,12.2 21,7.8 ${pts[0][0]},${pts[0][1].toFixed(2)}`;
-    for (let i = 0; i < pts.length - 1; i += 1) {
-      const [x0, y0] = pts[i];
-      const [x1, y1] = pts[i + 1];
-      d += ` Q${x0.toFixed(1)},${y0.toFixed(2)} ${((x0 + x1) / 2).toFixed(1)},${((y0 + y1) / 2).toFixed(2)}`;
+  // 按真实宽度 W 与外框圆角 boxR 动态生成起伏控制点：
+  // 顶沿雪地从最左铺满到最右，两端沿外框渲染层圆弧（R_out = boxR + 3.5）向下弯曲并精确切合接触，绝不侵入框内或压住外框
+  const cdTopRimY = (x, W, boxR, topPad = 14, bezel = 3.5) => {
+    const rOut = boxR + bezel;
+    const flatY = topPad - bezel; // 10.5px：外框光环顶沿
+    if (x < boxR) {
+      const dx = Math.min(rOut - 0.1, Math.max(0, boxR - x));
+      return (topPad + boxR) - Math.sqrt(Math.max(0, rOut * rOut - dx * dx));
     }
-    const last = pts[pts.length - 1];
-    d += ` T${last[0]},${last[1].toFixed(2)} C719,7.8 732,12.2 740,${tipY} C730,13.6 717,11.0 694,${baseY} L46,${baseY} C23,11.0 10,13.6 0,${tipY} Z`;
-    return d;
-  };
-
-  const cdBuildCrestStroke = (pts) => {
-    let d = `M4,18.2 C12,12.4 23,8.2 ${pts[0][0]},${pts[0][1].toFixed(2)}`;
-    for (let i = 0; i < pts.length - 1; i += 1) {
-      const [x0, y0] = pts[i];
-      const [x1, y1] = pts[i + 1];
-      d += ` Q${x0.toFixed(1)},${y0.toFixed(2)} ${((x0 + x1) / 2).toFixed(1)},${((y0 + y1) / 2).toFixed(2)}`;
+    if (x > W - boxR) {
+      const dx = Math.min(rOut - 0.1, Math.max(0, x - (W - boxR)));
+      return (topPad + boxR) - Math.sqrt(Math.max(0, rOut * rOut - dx * dx));
     }
-    const last = pts[pts.length - 1];
-    d += ` T${last[0]},${last[1].toFixed(2)} C717,8.2 728,12.4 736,18.2`;
-    return d;
+    return flatY;
   };
 
-  const cdSampleY = (pts, x) => {
-    if (x <= pts[0][0]) return pts[0][1] + cdShoulderDrop(x);
-    const last = pts[pts.length - 1];
-    if (x >= last[0]) return last[1] + cdShoulderDrop(x);
+  const cdGenRidgePts = (W, seed, yMin, yMax, stepPx = 66, boxR = 22) => {
+    const sh = Math.min(Math.max(16, boxR + 4), W * 0.22);
+    const innerW = Math.max(20, W - sh * 2);
+    const segs = Math.max(2, Math.round(innerW / stepPx));
+    const r = cdMkRng(seed);
+    const pts = [];
+    const midY = (yMin + yMax) * 0.5;
+    const amp = (yMax - yMin) * 0.5;
+    for (let i = 0; i <= segs; i += 1) {
+      const t = i / segs;
+      const x = sh + t * innerW;
+      let y;
+      if (i === 0 || i === segs) {
+        y = midY + (r() - 0.5) * amp * 0.35;
+      } else {
+        const alt = (i % 2 === 1 ? -1 : 1);
+        y = midY + alt * amp * (0.55 + r() * 0.45);
+      }
+      pts.push([x, y]);
+    }
+    return { pts, sh, boxR };
+  };
+
+  const cdSampleRidgeY = (pts, sh, W, x, boxR = 22) => {
+    const endX = 2;
+    if (x <= sh) {
+      const rim = cdTopRimY(x, W, boxR);
+      const t = Math.max(0, Math.min(1, (x - endX) / Math.max(1, sh - endX)));
+      const thick = (cdTopRimY(sh, W, boxR) - pts[0][1]) * Math.pow(t, 0.82);
+      return rim - thick;
+    }
+    if (x >= W - sh) {
+      const rim = cdTopRimY(x, W, boxR);
+      const t = Math.max(0, Math.min(1, (W - endX - x) / Math.max(1, sh - endX)));
+      const thick = (cdTopRimY(W - sh, W, boxR) - pts[pts.length - 1][1]) * Math.pow(t, 0.82);
+      return rim - thick;
+    }
     for (let i = 0; i < pts.length - 1; i += 1) {
       if (x >= pts[i][0] && x <= pts[i + 1][0]) {
-        const t = (x - pts[i][0]) / (pts[i + 1][0] - pts[i][0]);
+        const t = (x - pts[i][0]) / Math.max(1e-3, pts[i + 1][0] - pts[i][0]);
         return pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t;
       }
     }
-    return 5.0;
+    return 4.5;
   };
 
-  const CD_SNOW_BACK = [[44, 5.2], [96, 2.2], [156, 6.2], [228, 1.8], [302, 5.6], [378, 2.6], [454, 6.0], [532, 1.9], [610, 5.4], [664, 2.8], [696, 5.0]];
-  const CD_SNOW_FRONT = [[44, 4.4], [82, 3.0], [132, 6.4], [190, 2.4], [254, 5.8], [318, 2.9], [374, 6.6], [434, 2.0], [496, 5.6], [564, 3.2], [624, 6.2], [672, 3.3], [696, 4.6]];
-  const CD_INK_BACK = [[44, 6.0], [116, 2.4], [198, 6.8], [292, 1.8], [386, 6.2], [486, 2.2], [580, 6.4], [656, 3.0], [696, 5.8]];
-  const CD_INK_FRONT = [[44, 5.6], [96, 4.0], [164, 7.2], [238, 3.4], [332, 6.8], [424, 2.8], [520, 6.6], [608, 3.8], [696, 5.6]];
-  const CD_SPRING_PTS = [[44, 5.2], [108, 3.6], [182, 6.2], [262, 3.2], [346, 5.8], [432, 3.0], [516, 6.0], [602, 3.4], [662, 5.2], [696, 5.0]];
-  const CD_RAIN_BACK = [[44, 5.4], [110, 3.4], [180, 5.8], [256, 3.0], [334, 5.8], [416, 3.2], [496, 5.6], [576, 3.0], [648, 5.6], [696, 5.2]];
-  const CD_RAIN_FRONT = [[44, 5.8], [84, 4.2], [148, 6.4], [218, 3.8], [294, 6.2], [374, 3.6], [456, 6.2], [536, 3.8], [614, 6.0], [674, 4.2], [696, 5.6]];
-  const CD_MAPLE_PTS = [[44, 5.2], [102, 2.8], [168, 6.2], [240, 2.6], [312, 6.4], [392, 2.4], [472, 6.0], [552, 2.9], [626, 5.8], [674, 3.4], [696, 5.0]];
-  const CD_MUSIC_PTS = [[44, 5.6], [118, 3.6], [196, 6.2], [278, 3.0], [368, 6.0], [458, 2.8], [546, 6.0], [628, 3.6], [696, 5.4]];
+  // 全宽铺满、贴合外框圆弧的起伏填充路径：底边逐点紧贴外框圆弧 R_out，顶脊在左右肩部随圆弧顺滑弯下收束到外弧接触点
+  const cdTraceUndulatingFill = (ctx, pts, sh, W, boxR = 22) => {
+    const endX = 2;
+    const steps = 10;
+    const leftRim0 = cdTopRimY(endX, W, boxR);
+    ctx.beginPath();
+    ctx.moveTo(endX, leftRim0);
+    // 左肩顶脊：从外弧接触点 (endX, leftRim0) 随弧度向上增厚过渡到 pts[0]
+    for (let i = 1; i <= steps; i += 1) {
+      const x = endX + (sh - endX) * (i / steps);
+      ctx.lineTo(x, cdSampleRidgeY(pts, sh, W, x, boxR));
+    }
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(last[0], last[1]);
+    // 右肩顶脊：从 last 随外弧顺滑弯下收束到右端外弧接触点 (W - endX, rightRim0)
+    for (let i = 1; i <= steps; i += 1) {
+      const x = (W - sh) + (sh - endX) * (i / steps);
+      ctx.lineTo(x, cdSampleRidgeY(pts, sh, W, x, boxR));
+    }
+    // 底边回程：严格贴合外框圆弧 R_out（右圆弧 -> 顶部直边 -> 左圆弧）
+    for (let i = steps - 1; i >= 0; i -= 1) {
+      const x = (W - sh) + (sh - endX) * (i / steps);
+      ctx.lineTo(x, cdTopRimY(x, W, boxR));
+    }
+    ctx.lineTo(sh, cdTopRimY(sh, W, boxR));
+    for (let i = steps - 1; i >= 0; i -= 1) {
+      const x = endX + (sh - endX) * (i / steps);
+      ctx.lineTo(x, cdTopRimY(x, W, boxR));
+    }
+    ctx.closePath();
+  };
 
-  const cdFrostFern = (x, y, ang, len, depth, out) => {
+  const cdTraceCrestStroke = (ctx, pts, sh, W, boxR = 22) => {
+    const endX = 3;
+    const steps = 10;
+    ctx.beginPath();
+    ctx.moveTo(endX, cdSampleRidgeY(pts, sh, W, endX, boxR));
+    for (let i = 1; i <= steps; i += 1) {
+      const x = endX + (sh - endX) * (i / steps);
+      ctx.lineTo(x, cdSampleRidgeY(pts, sh, W, x, boxR));
+    }
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(last[0], last[1]);
+    for (let i = 1; i <= steps; i += 1) {
+      const x = (W - sh) + (sh - endX) * (i / steps);
+      ctx.lineTo(x, cdSampleRidgeY(pts, sh, W, x, boxR));
+    }
+  };
+
+  const cdDrawFrostFern = (ctx, x, y, ang, len, depth, maxDepth = depth) => {
     if (depth <= 0 || len < 2.0) return;
     const x2 = x + Math.cos(ang) * len;
     const y2 = y + Math.sin(ang) * len;
-    const sw = (0.38 + depth * 0.18).toFixed(2);
-    out.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke-width="${sw}"/>`);
+    const prevAlpha = ctx.globalAlpha;
+    // 越靠近外沿（depth 大）越清晰，向内梢部逐渐变淡柔和
+    const fadeMul = 0.55 + 0.45 * (depth / Math.max(1, maxDepth));
+    ctx.globalAlpha = prevAlpha * fadeMul;
+    ctx.lineWidth = 0.36 + depth * 0.17;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.globalAlpha = prevAlpha;
     const steps = depth >= 3 ? 3 : 2;
     for (let i = 1; i <= steps; i += 1) {
       const t = i / (steps + 0.55);
       const bx = x + (x2 - x) * t;
       const by = y + (y2 - y) * t;
       const subLen = len * (0.45 - t * 0.12);
-      cdFrostFern(bx, by, ang - 0.65, subLen, depth - 1, out);
-      cdFrostFern(bx, by, ang + 0.65, subLen, depth - 1, out);
+      cdDrawFrostFern(ctx, bx, by, ang - 0.65, subLen, depth - 1, maxDepth);
+      cdDrawFrostFern(ctx, bx, by, ang + 0.65, subLen, depth - 1, maxDepth);
     }
-    cdFrostFern(x2, y2, ang + (depth % 2 ? 0.06 : -0.06), len * 0.54, depth - 1, out);
+    cdDrawFrostFern(ctx, x2, y2, ang + (depth % 2 ? 0.06 : -0.06), len * 0.54, depth - 1, maxDepth);
   };
 
-  const cdStippleCorners = (seed, count, colMain, colHi, d) => {
+  // 固定像素角落区域正圆微粒（对话框内部右上角 115px + 左下角 55px，浓度由外向内自然递减）
+  const cdDrawStippleCorners = (ctx, W, H, seed, count, colMain, colHi, d) => {
     const r = cdMkRng(seed);
-    let out = '';
     for (let i = 0; i < count; i += 1) {
       const zone = i < count * 0.78 ? 'right' : 'left';
-      const u = Math.pow(r(), 2.25);
+      const u = Math.pow(r(), 2.35);
       const v = r();
       let x, y, fade;
       if (zone === 'right') {
         if (i % 3 === 0) {
-          const dTop = Math.pow(r(), 1.75);
-          x = 739 - dTop * 120;
-          y = 1 + Math.pow(r(), 2.4) * 20;
-          fade = (1 - dTop) * (1 - y / 24);
+          const dTop = Math.pow(r(), 1.85);
+          x = W - 1 - dTop * Math.min(120, W * 0.34);
+          y = 1 + Math.pow(r(), 2.5) * Math.min(22, H * 0.28);
+          fade = Math.pow(1 - dTop, 1.45) * Math.pow(Math.max(0, 1 - y / 26), 1.3);
         } else {
-          x = 739 - u * 92;
-          y = 2 + Math.pow(v, 1.15) * 94;
-          fade = Math.pow(1 - u, 1.25);
+          x = W - 1 - u * Math.min(92, W * 0.26);
+          y = 2 + Math.pow(v, 1.25) * Math.max(12, H - 8);
+          fade = Math.pow(1 - u, 1.65) * Math.pow(Math.max(0.15, 1 - y / Math.max(24, H * 1.1)), 0.75);
         }
       } else {
-        const ul = Math.pow(r(), 2.1);
-        const vl = Math.pow(r(), 1.7);
-        x = 1 + ul * 50;
-        y = 99 - vl * 34;
-        fade = (1 - ul) * (1 - vl * 0.85);
+        const ul = Math.pow(r(), 2.25);
+        const vl = Math.pow(r(), 1.85);
+        x = 1 + ul * Math.min(54, W * 0.2);
+        y = H - 1 - vl * Math.min(36, H * 0.45);
+        fade = Math.pow(1 - ul, 1.5) * Math.pow(1 - vl * 0.9, 1.3);
       }
-      const rad = (0.32 + r() * 0.64).toFixed(2);
-      const col = (i % 5 === 0) ? colHi : colMain;
-      const op = Math.max(0.02, fade * (d ? 0.28 : 0.34) * (0.45 + r() * 0.75)).toFixed(2);
-      out += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${col}" opacity="${op}"/>`;
+      const rad = 0.35 + r() * 0.65;
+      ctx.fillStyle = (i % 5 === 0) ? colHi : colMain;
+      ctx.globalAlpha = Math.max(0.015, fade * (d ? 0.30 : 0.36) * (0.45 + r() * 0.75));
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
     }
-    return out;
+    ctx.globalAlpha = 1;
   };
 
-  const buildComposerDecorSvgs = (themeId, polarity, lowSpec) => {
-    const key = `${themeId}|${polarity}|${lowSpec ? 1 : 0}`;
-    if (COMPOSER_DECOR_CACHE.has(key)) return COMPOSER_DECOR_CACHE.get(key);
+  const drawComposerTopCanvas = (canvas, W, H, themeId, polarity, lowSpec, boxR = 22) => {
+    const dpr = lowSpec ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    const pw = Math.max(1, Math.round(W * dpr));
+    const ph = Math.max(1, Math.round(H * dpr));
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
     const d = polarity === 'dark';
-    const p = `atkcd_${themeId.replace(/[^a-z0-9]/gi, '')}_${d ? 'd' : 'l'}`;
-    const blurAttr = (id) => (lowSpec ? '' : ` filter="url(#${id})"`);
-    const dotScale = lowSpec ? 0.55 : 1;
-    let topSvg = '';
-    let cornerSvg = '';
+    const gradH = 14;
+    const dotScale = (lowSpec ? 0.55 : 1) * Math.min(2.2, Math.max(0.7, W / 740));
 
     if (themeId === 'winter-snow') {
-      const backD = cdBuildUndulatingPath(CD_SNOW_BACK, 10.6, 19.4);
-      const frontD = cdBuildUndulatingPath(CD_SNOW_FRONT, 10.6, 19.4);
-      const crestD = cdBuildCrestStroke(CD_SNOW_FRONT);
+      const back = cdGenRidgePts(W, 601, 2.0, 6.0, 68, boxR);
+      const front = cdGenRidgePts(W, 611, 2.2, 6.2, 62, boxR);
+      const gb = ctx.createLinearGradient(0, 0, 0, gradH);
+      gb.addColorStop(0, d ? 'rgba(96,165,250,0.34)' : 'rgba(157,200,248,0.62)');
+      gb.addColorStop(1, d ? 'rgba(59,130,246,0.12)' : 'rgba(200,226,252,0.45)');
+      cdTraceUndulatingFill(ctx, back.pts, back.sh, W, boxR);
+      ctx.fillStyle = gb;
+      ctx.fill();
+      ctx.strokeStyle = d ? 'rgba(96,165,250,0.40)' : 'rgba(142,191,244,0.55)';
+      ctx.lineWidth = 0.55;
+      ctx.stroke();
+
+      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
+      gf.addColorStop(0, d ? 'rgba(147,197,253,0.62)' : 'rgba(198,224,252,0.92)');
+      gf.addColorStop(0.52, d ? 'rgba(186,230,253,0.48)' : 'rgba(227,240,254,0.96)');
+      gf.addColorStop(1, d ? 'rgba(96,165,250,0.24)' : 'rgba(174,210,248,0.74)');
+      cdTraceUndulatingFill(ctx, front.pts, front.sh, W, boxR);
+      ctx.fillStyle = gf;
+      ctx.fill();
+      ctx.strokeStyle = d ? 'rgba(147,197,253,0.72)' : 'rgba(125,179,240,0.90)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.clip();
       const r = cdMkRng(611);
-      let grains = '';
       const gn = Math.round(120 * dotScale);
       for (let i = 0; i < gn; i += 1) {
-        const x = 16 + r() * 708;
-        const topY = cdSampleY(CD_SNOW_FRONT, x);
-        const y = topY + 0.9 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
-        const rad = (0.30 + r() * 0.52).toFixed(2);
-        const col = i % 2 === 0 ? '#FFFFFF' : (d ? '#BAE6FD' : '#7CB5F9');
-        grains += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${col}" opacity="${(0.24 + r() * 0.44).toFixed(2)}"/>`;
+        const x = 6 + r() * Math.max(10, W - 12);
+        const topY = cdSampleRidgeY(front.pts, front.sh, W, x, boxR);
+        const rimY = cdTopRimY(x, W, boxR);
+        const y = topY + 0.8 + r() * Math.max(1.2, rimY - topY - 0.8);
+        const rad = 0.32 + r() * 0.55;
+        ctx.fillStyle = i % 2 === 0 ? '#FFFFFF' : (d ? '#BAE6FD' : '#7CB5F9');
+        ctx.globalAlpha = 0.24 + r() * 0.44;
+        ctx.beginPath();
+        ctx.arc(x, y, rad, 0, Math.PI * 2);
+        ctx.fill();
       }
-      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#60A5FA' : '#9DC8F8'}" stop-opacity="${d ? 0.34 : 0.62}"/><stop offset="100%" stop-color="${d ? '#3B82F6' : '#C8E2FC'}" stop-opacity="${d ? 0.12 : 0.45}"/></linearGradient><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#93C5FD' : '#C6E0FC'}" stop-opacity="${d ? 0.62 : 0.92}"/><stop offset="52%" stop-color="${d ? '#BAE6FD' : '#E3F0FE'}" stop-opacity="${d ? 0.48 : 0.96}"/><stop offset="100%" stop-color="${d ? '#60A5FA' : '#AED2F8'}" stop-opacity="${d ? 0.24 : 0.74}"/></linearGradient><clipPath id="${p}_cl"><path d="${frontD}"/></clipPath></defs><path d="${backD}" fill="url(#${p}_b)" stroke="${d ? '#60A5FA' : '#8EBFF4'}" stroke-width="0.55" stroke-opacity="${d ? 0.40 : 0.55}"/><path d="${frontD}" fill="url(#${p}_t)" stroke="${d ? '#93C5FD' : '#7DB3F0'}" stroke-width="0.8" stroke-opacity="${d ? 0.72 : 0.90}"/><path d="${crestD}" fill="none" stroke="#FFFFFF" stroke-width="1.05" stroke-linecap="round" opacity="${d ? 0.42 : 0.88}"/><g clip-path="url(#${p}_cl)">${grains}</g></svg>`;
+      ctx.restore();
 
-      const branches = [];
-      cdFrostFern(636, 0, Math.PI * 0.54, 10, 2, branches);
-      cdFrostFern(666, 0, Math.PI * 0.58, 13, 3, branches);
-      cdFrostFern(696, 0, Math.PI * 0.64, 15, 3, branches);
-      cdFrostFern(728, 4, Math.PI * 0.78, 17, 3, branches);
-      cdFrostFern(739, 22, Math.PI * 0.88, 15, 3, branches);
-      cdFrostFern(739, 44, Math.PI * 0.96, 13, 2, branches);
-      cdFrostFern(739, 68, Math.PI * 1.04, 10, 2, branches);
-      cdFrostFern(1, 93, -Math.PI * 0.16, 11, 2, branches);
-      cdFrostFern(12, 99, -Math.PI * 0.40, 9, 2, branches);
-      const stipple = cdStippleCorners(619, Math.round(250 * dotScale), d ? '#A5D0FC' : '#74AEED', '#FFFFFF', d);
-      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_fb"><feGaussianBlur stdDeviation="0.65"/></filter>`}<radialGradient id="${p}_c1" cx="99%" cy="22%" r="16%"><stop offset="0%" stop-color="${d ? '#7CB5F9' : '#9DC7F5'}" stop-opacity="${d ? 0.22 : 0.28}"/><stop offset="60%" stop-color="${d ? '#60A5FA' : '#C8E0FA'}" stop-opacity="${d ? 0.06 : 0.09}"/><stop offset="100%" stop-color="#9DC7F5" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${d ? '#7CB5F9' : '#9DC7F5'}" stop-opacity="${d ? 0.16 : 0.22}"/><stop offset="100%" stop-color="#9DC7F5" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/><g fill="none" stroke="${d ? '#CFE7FF' : '#7AAEE6'}" stroke-linecap="round" opacity="${d ? 0.30 : 0.36}"${blurAttr(`${p}_fb`)}>${branches.join('')}</g>${stipple}</svg>`;
+      ctx.globalAlpha = d ? 0.42 : 0.88;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.05;
+      ctx.lineCap = 'round';
+      cdTraceCrestStroke(ctx, front.pts, front.sh, W, boxR);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     } else if (themeId === 'meadow-soft') {
+      const ink = d ? '212,216,221' : '20,22,24';
+      const back = cdGenRidgePts(W, 201, 2.0, 6.6, 78, boxR);
+      const front = cdGenRidgePts(W, 211, 3.0, 6.8, 72, boxR);
+      const gb = ctx.createLinearGradient(0, 0, 0, gradH);
+      gb.addColorStop(0, `rgba(${ink},${d ? 0.18 : 0.16})`);
+      gb.addColorStop(1, `rgba(${ink},0.02)`);
+      cdTraceUndulatingFill(ctx, back.pts, back.sh, W, boxR);
+      ctx.fillStyle = gb;
+      ctx.fill();
+
+      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
+      gf.addColorStop(0, `rgba(${ink},${d ? 0.30 : 0.26})`);
+      gf.addColorStop(0.6, `rgba(${ink},${d ? 0.16 : 0.14})`);
+      gf.addColorStop(1, `rgba(${ink},0.03)`);
+      cdTraceUndulatingFill(ctx, front.pts, front.sh, W, boxR);
+      ctx.fillStyle = gf;
+      ctx.fill();
+
+      ctx.save();
+      ctx.clip();
       const r = cdMkRng(211);
-      const ink = d ? '#D4D8DD' : '#141618';
-      const backD = cdBuildUndulatingPath(CD_INK_BACK, 10.6, 19.4);
-      const frontD = cdBuildUndulatingPath(CD_INK_FRONT, 10.6, 19.4);
-      const crestD = cdBuildCrestStroke(CD_INK_FRONT);
-      let grains = '';
       const gn = Math.round(95 * dotScale);
       for (let i = 0; i < gn; i += 1) {
-        const x = 16 + r() * 708;
-        const topY = cdSampleY(CD_INK_FRONT, x);
-        const y = topY + 0.8 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
-        const rad = (0.28 + r() * 0.54).toFixed(2);
-        grains += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${ink}" opacity="${(0.08 + r() * 0.22).toFixed(2)}"/>`;
+        const x = 6 + r() * Math.max(10, W - 12);
+        const topY = cdSampleRidgeY(front.pts, front.sh, W, x, boxR);
+        const rimY = cdTopRimY(x, W, boxR);
+        const y = topY + 0.8 + r() * Math.max(1.2, rimY - topY - 0.8);
+        ctx.fillStyle = `rgb(${ink})`;
+        ctx.globalAlpha = 0.08 + r() * 0.22;
+        ctx.beginPath();
+        ctx.arc(x, y, 0.28 + r() * 0.54, 0, Math.PI * 2);
+        ctx.fill();
       }
-      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_ib"><feGaussianBlur stdDeviation="0.55"/></filter>`}<linearGradient id="${p}_b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.18 : 0.16}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0.02"/></linearGradient><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.30 : 0.26}"/><stop offset="60%" stop-color="${ink}" stop-opacity="${d ? 0.16 : 0.14}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0.03"/></linearGradient><clipPath id="${p}_cl"><path d="${frontD}"/></clipPath></defs><path d="${backD}" fill="url(#${p}_b)"${blurAttr(`${p}_ib`)}/><path d="${frontD}" fill="url(#${p}_t)"${blurAttr(`${p}_ib`)}/><path d="${crestD}" fill="none" stroke="${ink}" stroke-width="0.7" opacity="${d ? 0.34 : 0.28}"/><g clip-path="url(#${p}_cl)">${grains}</g></svg>`;
+      ctx.restore();
 
-      const stipple = cdStippleCorners(219, Math.round(220 * dotScale), ink, d ? '#F0F2F5' : '#40454B', d);
-      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_cb"><feGaussianBlur stdDeviation="2.4"/></filter>`}<radialGradient id="${p}_c1" cx="99%" cy="18%" r="15%"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.18 : 0.16}"/><stop offset="55%" stop-color="${ink}" stop-opacity="${d ? 0.05 : 0.04}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${ink}" stop-opacity="${d ? 0.14 : 0.12}"/><stop offset="100%" stop-color="${ink}" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/><path d="M680,0 C704,10 718,6 740,22 L740,0 Z" fill="${ink}" opacity="${d ? 0.11 : 0.10}"${blurAttr(`${p}_cb`)}/><path d="M704,0 C718,10 728,16 740,14" fill="none" stroke="${ink}" stroke-width="1.2" opacity="${d ? 0.18 : 0.16}"${blurAttr(`${p}_cb`)}/>${stipple}</svg>`;
+      ctx.strokeStyle = `rgba(${ink},${d ? 0.34 : 0.28})`;
+      ctx.lineWidth = 0.7;
+      cdTraceCrestStroke(ctx, front.pts, front.sh, W, boxR);
+      ctx.stroke();
     } else if (themeId === 'spring-blossom') {
-      const dPath = cdBuildUndulatingPath(CD_SPRING_PTS, 10.6, 19.4);
-      const crestD = cdBuildCrestStroke(CD_SPRING_PTS);
+      const ridge = cdGenRidgePts(W, 311, 3.0, 6.0, 74, boxR);
+      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
+      gf.addColorStop(0, d ? 'rgba(74,222,128,0.36)' : 'rgba(154,230,180,0.68)');
+      gf.addColorStop(1, d ? 'rgba(16,185,129,0.12)' : 'rgba(220,252,231,0.86)');
+      cdTraceUndulatingFill(ctx, ridge.pts, ridge.sh, W, boxR);
+      ctx.fillStyle = gf;
+      ctx.fill();
+      ctx.strokeStyle = d ? 'rgba(110,231,183,0.65)' : 'rgba(104,201,131,0.65)';
+      ctx.lineWidth = 0.65;
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255,255,255,${d ? 0.25 : 0.62})`;
+      ctx.lineWidth = 0.7;
+      cdTraceCrestStroke(ctx, ridge.pts, ridge.sh, W, boxR);
+      ctx.stroke();
+
       const r = cdMkRng(311);
-      let blades = '';
       const cols = d ? ['#34D399', '#6EE7B7', '#10B981'] : ['#6AD289', '#4DB86E', '#8CE2A4'];
-      const bn = Math.round(86 * (lowSpec ? 0.7 : 1));
+      const bn = Math.max(16, Math.round(86 * dotScale));
+      ctx.lineCap = 'round';
       for (let i = 0; i < bn; i += 1) {
-        const x = 16 + (i / (bn - 1)) * 708 + (r() - 0.5) * 4;
-        const base = cdSampleY(CD_SPRING_PTS, x) + 1.8;
-        const h = (2.2 + r() * 3.2) * (x < 38 || x > 702 ? 0.70 : 1);
-        const lean = (r() - 0.44) * 3.4 + (x < 38 ? -1.4 : x > 702 ? 1.4 : 0);
-        const sw = (0.45 + r() * 0.35).toFixed(2);
-        blades += `<path d="M${x.toFixed(1)},${base.toFixed(1)} Q${(x + lean * 0.45).toFixed(1)},${(base - h * 0.6).toFixed(1)} ${(x + lean).toFixed(1)},${(base - h).toFixed(1)}" fill="none" stroke="${cols[i % 3]}" stroke-width="${sw}" stroke-linecap="round" opacity="${(0.36 + r() * 0.42).toFixed(2)}"/>`;
+        const x = 10 + (i / (bn - 1)) * Math.max(10, W - 20) + (r() - 0.5) * 4;
+        const base = cdSampleRidgeY(ridge.pts, ridge.sh, W, x, boxR) + 1.6;
+        const h = (2.2 + r() * 3.0) * (x < 30 || x > W - 30 ? 0.65 : 1);
+        const lean = (r() - 0.44) * 3.2 + (x < 30 ? -1.4 : x > W - 30 ? 1.4 : 0);
+        ctx.strokeStyle = cols[i % 3];
+        ctx.lineWidth = 0.45 + r() * 0.35;
+        ctx.globalAlpha = 0.36 + r() * 0.42;
+        ctx.beginPath();
+        ctx.moveTo(x, base);
+        ctx.quadraticCurveTo(x + lean * 0.45, base - h * 0.6, x + lean, base - h);
+        ctx.stroke();
       }
-      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#4ADE80' : '#9AE6B4'}" stop-opacity="${d ? 0.36 : 0.68}"/><stop offset="100%" stop-color="${d ? '#10B981' : '#DCFCE7'}" stop-opacity="${d ? 0.12 : 0.86}"/></linearGradient></defs><path d="${dPath}" fill="url(#${p}_t)" stroke="${d ? '#6EE7B7' : '#68C983'}" stroke-width="0.65" stroke-opacity="0.65"/><path d="${crestD}" fill="none" stroke="#FFFFFF" stroke-width="0.7" opacity="${d ? 0.25 : 0.62}"/>${blades}</svg>`;
-
-      const stipple = cdStippleCorners(319, Math.round(215 * dotScale), d ? '#C4B5FD' : '#A78BFA', d ? '#F9A8D4' : '#F472B6', d);
-      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs><radialGradient id="${p}_c1" cx="99%" cy="18%" r="16%"><stop offset="0%" stop-color="#C4B5FD" stop-opacity="${d ? 0.18 : 0.22}"/><stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${d ? '#6EE7B7' : '#86EFAC'}" stop-opacity="${d ? 0.14 : 0.20}"/><stop offset="100%" stop-color="#86EFAC" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/>${stipple}</svg>`;
+      ctx.globalAlpha = 1;
     } else if (themeId === 'summer-rain') {
-      const backD = cdBuildUndulatingPath(CD_RAIN_BACK, 10.6, 19.4);
-      const frontD = cdBuildUndulatingPath(CD_RAIN_FRONT, 10.6, 19.4);
-      const crestD = cdBuildCrestStroke(CD_RAIN_FRONT);
-      const r = cdMkRng(411);
-      let glints = '';
-      const gn = Math.round(90 * dotScale);
-      for (let i = 0; i < gn; i += 1) {
-        const x = 16 + r() * 708;
-        const topY = cdSampleY(CD_RAIN_FRONT, x);
-        const y = topY + 0.8 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
-        const rad = (0.28 + r() * 0.45).toFixed(2);
-        glints += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="#FFFFFF" opacity="${(0.24 + r() * 0.48).toFixed(2)}"/>`;
-      }
-      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#2DD4BF' : '#67E8F9'}" stop-opacity="${d ? 0.28 : 0.50}"/><stop offset="100%" stop-color="${d ? '#0EA5A4' : '#CCFBF1'}" stop-opacity="0.1"/></linearGradient><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#38BDF8' : '#7DD3FC'}" stop-opacity="${d ? 0.45 : 0.72}"/><stop offset="100%" stop-color="${d ? '#0EA5A4' : '#CCFBF1'}" stop-opacity="${d ? 0.16 : 0.86}"/></linearGradient><clipPath id="${p}_cl"><path d="${frontD}"/></clipPath></defs><path d="${backD}" fill="url(#${p}_b)"/><path d="${frontD}" fill="url(#${p}_t)" stroke="${d ? '#5EEAD4' : '#38BDF8'}" stroke-width="0.65" stroke-opacity="0.68"/><path d="${crestD}" fill="none" stroke="#FFFFFF" stroke-width="0.9" stroke-linecap="round" opacity="${d ? 0.42 : 0.84}"/><g clip-path="url(#${p}_cl)">${glints}</g></svg>`;
+      const back = cdGenRidgePts(W, 401, 3.0, 5.8, 72, boxR);
+      const front = cdGenRidgePts(W, 411, 3.6, 6.2, 68, boxR);
+      const gb = ctx.createLinearGradient(0, 0, 0, gradH);
+      gb.addColorStop(0, d ? 'rgba(45,212,191,0.28)' : 'rgba(103,232,249,0.50)');
+      gb.addColorStop(1, d ? 'rgba(14,165,164,0.10)' : 'rgba(204,251,241,0.10)');
+      cdTraceUndulatingFill(ctx, back.pts, back.sh, W, boxR);
+      ctx.fillStyle = gb;
+      ctx.fill();
 
-      const r2 = cdMkRng(419);
-      const stipple = cdStippleCorners(420, Math.round(190 * dotScale), d ? '#5EEAD4' : '#38BDF8', '#FFFFFF', d);
-      let drops = '';
-      const dn = Math.round(24 * (lowSpec ? 0.65 : 1));
-      for (let i = 0; i < dn; i += 1) {
-        const dist = Math.pow(r2(), 1.85);
-        const x = 736 - dist * 74;
-        const y = 4 + Math.pow(r2(), 1.3) * 78;
-        const rad = (0.85 + r2() * 1.45 * (1 - dist * 0.5)).toFixed(2);
-        const op = ((1 - dist * 0.78) * (d ? 0.34 : 0.42)).toFixed(2);
-        drops += `<g opacity="${op}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${d ? 'rgba(153,246,228,0.14)' : 'rgba(224,247,250,0.65)'}" stroke="${d ? '#99F6E4' : '#0EA5A4'}" stroke-width="0.4"/><circle cx="${(x - rad * 0.3).toFixed(1)}" cy="${(y - rad * 0.3).toFixed(1)}" r="${(rad * 0.28).toFixed(2)}" fill="#FFFFFF"/></g>`;
+      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
+      gf.addColorStop(0, d ? 'rgba(56,189,248,0.45)' : 'rgba(125,211,252,0.72)');
+      gf.addColorStop(1, d ? 'rgba(14,165,164,0.16)' : 'rgba(204,251,241,0.86)');
+      cdTraceUndulatingFill(ctx, front.pts, front.sh, W, boxR);
+      ctx.fillStyle = gf;
+      ctx.fill();
+      ctx.strokeStyle = d ? 'rgba(94,234,212,0.68)' : 'rgba(56,189,248,0.68)';
+      ctx.lineWidth = 0.65;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.clip();
+      const r = cdMkRng(411);
+      const gn = Math.round(90 * dotScale);
+      ctx.fillStyle = '#FFFFFF';
+      for (let i = 0; i < gn; i += 1) {
+        const x = 6 + r() * Math.max(10, W - 12);
+        const topY = cdSampleRidgeY(front.pts, front.sh, W, x, boxR);
+        const rimY = cdTopRimY(x, W, boxR);
+        const y = topY + 0.8 + r() * Math.max(1.2, rimY - topY - 0.8);
+        ctx.globalAlpha = 0.24 + r() * 0.48;
+        ctx.beginPath();
+        ctx.arc(x, y, 0.28 + r() * 0.45, 0, Math.PI * 2);
+        ctx.fill();
       }
-      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs><radialGradient id="${p}_c1" cx="99%" cy="18%" r="16%"><stop offset="0%" stop-color="${d ? '#2DD4BF' : '#7DD3FC'}" stop-opacity="${d ? 0.18 : 0.24}"/><stop offset="100%" stop-color="#7DD3FC" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/>${stipple}${drops}</svg>`;
+      ctx.restore();
+
+      ctx.strokeStyle = `rgba(255,255,255,${d ? 0.42 : 0.84})`;
+      ctx.lineWidth = 0.9;
+      ctx.lineCap = 'round';
+      cdTraceCrestStroke(ctx, front.pts, front.sh, W, boxR);
+      ctx.stroke();
     } else if (themeId === 'autumn-maple') {
-      const dPath = cdBuildUndulatingPath(CD_MAPLE_PTS, 10.6, 19.4);
-      const crestD = cdBuildCrestStroke(CD_MAPLE_PTS);
+      const ridge = cdGenRidgePts(W, 511, 2.4, 6.2, 70, boxR);
+      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
+      gf.addColorStop(0, d ? 'rgba(234,88,12,0.34)' : 'rgba(253,186,116,0.66)');
+      gf.addColorStop(1, d ? 'rgba(154,52,18,0.12)' : 'rgba(255,237,213,0.86)');
+      cdTraceUndulatingFill(ctx, ridge.pts, ridge.sh, W, boxR);
+      ctx.fillStyle = gf;
+      ctx.fill();
+      ctx.strokeStyle = d ? 'rgba(251,146,60,0.60)' : 'rgba(232,138,74,0.60)';
+      ctx.lineWidth = 0.65;
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(254,243,199,${d ? 0.32 : 0.72})`;
+      ctx.lineWidth = 0.75;
+      cdTraceCrestStroke(ctx, ridge.pts, ridge.sh, W, boxR);
+      ctx.stroke();
+
       const r = cdMkRng(511);
-      const leafPath = 'M0,-4.6 L1.1,-1.8 L4.0,-2.6 L2.1,-0.2 L4.2,1.3 L1.2,1.1 L0.6,2.6 L0,1.8 L-0.6,2.6 L-1.2,1.1 L-4.2,1.3 L-2.1,-0.2 L-4.0,-2.6 L-1.1,-1.8 Z';
       const cols = d
         ? ['#EA6A3A', '#F59E0B', '#D94826', '#FBBF24', '#C84B24']
         : ['#E0582E', '#EE9628', '#C63F1E', '#F2B43E', '#D86028'];
-      let leaves = '';
-      const ln = Math.round(44 * (lowSpec ? 0.7 : 1));
+      const ln = Math.max(12, Math.round(44 * dotScale));
       for (let i = 0; i < ln; i += 1) {
-        const x = 18 + (i / (ln - 1)) * 704 + (r() - 0.5) * 8;
-        const y = cdSampleY(CD_MAPLE_PTS, x) + 1.6 + r() * 1.8;
-        const rot = -35 + r() * 70 + (x < 40 ? -18 : x > 700 ? 18 : 0);
-        const sc = (0.36 + r() * 0.26).toFixed(2);
-        leaves += `<path d="${leafPath}" transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${rot.toFixed(0)}) scale(${sc})" fill="${cols[i % cols.length]}" opacity="${(0.45 + r() * 0.38).toFixed(2)}"/>`;
+        const x = 14 + (i / (ln - 1)) * Math.max(10, W - 28) + (r() - 0.5) * 8;
+        const y = cdSampleRidgeY(ridge.pts, ridge.sh, W, x, boxR) + 1.5 + r() * 1.6;
+        const rot = (-35 + r() * 70 + (x < 36 ? -18 : x > W - 36 ? 18 : 0)) * (Math.PI / 180);
+        const sc = 0.36 + r() * 0.26;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        ctx.scale(sc, sc);
+        ctx.fillStyle = cols[i % cols.length];
+        ctx.globalAlpha = 0.45 + r() * 0.38;
+        ctx.beginPath();
+        ctx.moveTo(0, -4.6); ctx.lineTo(1.1, -1.8); ctx.lineTo(4.0, -2.6);
+        ctx.lineTo(2.1, -0.2); ctx.lineTo(4.2, 1.3); ctx.lineTo(1.2, 1.1);
+        ctx.lineTo(0.6, 2.6); ctx.lineTo(0, 1.8); ctx.lineTo(-0.6, 2.6);
+        ctx.lineTo(-1.2, 1.1); ctx.lineTo(-4.2, 1.3); ctx.lineTo(-2.1, -0.2);
+        ctx.lineTo(-4.0, -2.6); ctx.lineTo(-1.1, -1.8); ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
-      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#EA580C' : '#FDBA74'}" stop-opacity="${d ? 0.34 : 0.66}"/><stop offset="100%" stop-color="${d ? '#9A3412' : '#FFEDD5'}" stop-opacity="${d ? 0.12 : 0.86}"/></linearGradient></defs><path d="${dPath}" fill="url(#${p}_t)" stroke="${d ? '#FB923C' : '#E88A4A'}" stroke-width="0.65" stroke-opacity="0.6"/><path d="${crestD}" fill="none" stroke="#FEF3C7" stroke-width="0.75" opacity="${d ? 0.32 : 0.72}"/>${leaves}</svg>`;
-
-      const stipple = cdStippleCorners(519, Math.round(215 * dotScale), d ? '#FB923C' : '#EA7430', d ? '#FDE68A' : '#F59E0B', d);
-      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs><radialGradient id="${p}_c1" cx="99%" cy="18%" r="16%"><stop offset="0%" stop-color="${d ? '#FB923C' : '#FDBA74'}" stop-opacity="${d ? 0.18 : 0.22}"/><stop offset="100%" stop-color="#FDBA74" stop-opacity="0"/></radialGradient><radialGradient id="${p}_c2" cx="1%" cy="94%" r="10%"><stop offset="0%" stop-color="${d ? '#F59E0B' : '#FDE68A'}" stop-opacity="${d ? 0.14 : 0.20}"/><stop offset="100%" stop-color="#FDE68A" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><rect width="740" height="100" fill="url(#${p}_c2)"/>${stipple}</svg>`;
     } else {
       // netease-red 及默认兜底：柔波声浪弧沿 & 丝绸五线谱
-      const dPath = cdBuildUndulatingPath(CD_MUSIC_PTS, 10.6, 19.4);
-      const crestD = cdBuildCrestStroke(CD_MUSIC_PTS);
+      const ridge = cdGenRidgePts(W, 111, 2.8, 6.0, 76, boxR);
+      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
+      gf.addColorStop(0, d ? 'rgba(255,128,128,0.34)' : 'rgba(244,139,139,0.40)');
+      gf.addColorStop(1, d ? 'rgba(255,128,128,0.08)' : 'rgba(252,232,232,0.76)');
+      cdTraceUndulatingFill(ctx, ridge.pts, ridge.sh, W, boxR);
+      ctx.fillStyle = gf;
+      ctx.fill();
+      ctx.strokeStyle = d ? 'rgba(255,148,148,0.56)' : 'rgba(236,107,107,0.56)';
+      ctx.lineWidth = 0.65;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = d ? 'rgba(255,168,168,0.36)' : 'rgba(220,56,56,0.30)';
+      ctx.lineWidth = 0.45;
+      for (const dy of [0, 1.8]) {
+        ctx.beginPath();
+        for (let x = 8; x <= W - 8; x += 12) {
+          const y = 7.2 + dy + Math.sin(x * 0.025) * 0.8;
+          if (x === 8) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
       const r = cdMkRng(111);
-      let dust = '';
       const dn = Math.round(70 * dotScale);
       for (let i = 0; i < dn; i += 1) {
-        const x = 16 + r() * 708;
-        const topY = cdSampleY(CD_MUSIC_PTS, x);
-        const y = topY + 0.8 + r() * Math.max(1.8, (10.2 + cdShoulderDrop(x) * 0.85) - topY);
-        const rad = (0.28 + r() * 0.46).toFixed(2);
-        const col = i % 3 === 0 ? (d ? '#F5C451' : '#D98A1A') : (d ? '#FFA3A3' : '#E04848');
-        dust += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad}" fill="${col}" opacity="${(0.16 + r() * 0.30).toFixed(2)}"/>`;
+        const x = 6 + r() * Math.max(10, W - 12);
+        const topY = cdSampleRidgeY(ridge.pts, ridge.sh, W, x, boxR);
+        const rimY = cdTopRimY(x, W, boxR);
+        const y = topY + 0.8 + r() * Math.max(1.2, rimY - topY - 0.8);
+        ctx.fillStyle = i % 3 === 0 ? (d ? '#F5C451' : '#D98A1A') : (d ? '#FFA3A3' : '#E04848');
+        ctx.globalAlpha = 0.16 + r() * 0.30;
+        ctx.beginPath();
+        ctx.arc(x, y, 0.28 + r() * 0.46, 0, Math.PI * 2);
+        ctx.fill();
       }
-      topSvg = `<svg viewBox="0 0 740 20" preserveAspectRatio="none"><defs><linearGradient id="${p}_t" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d ? '#FF8080' : '#F48B8B'}" stop-opacity="${d ? 0.34 : 0.40}"/><stop offset="100%" stop-color="${d ? '#FF8080' : '#FCE8E8'}" stop-opacity="${d ? 0.08 : 0.76}"/></linearGradient><clipPath id="${p}_cl"><path d="${dPath}"/></clipPath></defs><path d="${dPath}" fill="url(#${p}_t)" stroke="${d ? '#FF9494' : '#EC6B6B'}" stroke-width="0.65" stroke-opacity="0.56"/><path d="${crestD}" fill="none" stroke="${d ? '#FCA5A5' : '#FFFFFF'}" stroke-width="0.85" opacity="${d ? 0.42 : 0.78}"/><g clip-path="url(#${p}_cl)" fill="none" stroke="${d ? '#FFA8A8' : '#DC3838'}" stroke-width="0.4" opacity="${d ? 0.36 : 0.30}"><path d="M10,14.2 C22,9.6 38,7.6 62,7.4 C190,6.2 310,8.4 430,7.0 C550,5.8 650,7.8 686,7.4 C708,7.8 722,9.8 730,14.2"/><path d="M10,15.8 C22,11.2 38,9.2 62,9.0 C190,7.8 310,10.0 430,8.6 C550,7.4 650,9.4 686,9.0 C708,9.4 722,11.4 730,15.8"/></g><g fill="${d ? '#FFA3A3' : '#D93838'}" opacity="${d ? 0.62 : 0.56}"><ellipse cx="142" cy="8.2" rx="1.5" ry="0.95" transform="rotate(-20 142 8.2)"/><path d="M143.3,7.9 V4.1 Q145.8,3.6 147.2,4.9" fill="none" stroke="${d ? '#FFA3A3' : '#D93838'}" stroke-width="0.72" stroke-linecap="round"/><ellipse cx="452" cy="7.4" rx="1.45" ry="0.95" transform="rotate(-20 452 7.4)"/><ellipse cx="459" cy="6.8" rx="1.45" ry="0.95" transform="rotate(-20 459 6.8)"/><path d="M453.2,7.1 V3.4 L460.2,2.9 V6.5" fill="none" stroke="${d ? '#FFA3A3' : '#D93838'}" stroke-width="0.7" stroke-linecap="round"/></g><g clip-path="url(#${p}_cl)">${dust}</g></svg>`;
+      ctx.restore();
 
-      let grooves = '';
-      for (let rad = 10; rad <= 46; rad += 3.6) {
-        grooves += `<circle cx="734" cy="12" r="${rad}" opacity="${Math.max(0.03, 0.22 - rad * 0.0040).toFixed(3)}"/>`;
-      }
-      const stipple = cdStippleCorners(119, Math.round(190 * dotScale), d ? '#FF9494' : '#E86868', d ? '#F5C451' : '#E5A93C', d);
-      cornerSvg = `<svg viewBox="0 0 740 100" preserveAspectRatio="none"><defs>${lowSpec ? '' : `<filter id="${p}_fb"><feGaussianBlur stdDeviation="0.45"/></filter>`}<radialGradient id="${p}_c1" cx="99%" cy="18%" r="15%"><stop offset="0%" stop-color="${d ? '#FF7A7A' : '#F48A8A'}" stop-opacity="${d ? 0.18 : 0.18}"/><stop offset="100%" stop-color="#F48A8A" stop-opacity="0"/></radialGradient></defs><rect width="740" height="100" fill="url(#${p}_c1)"/><g fill="none" stroke="${d ? '#FFA8A8' : '#DC4848'}" stroke-width="0.42"${blurAttr(`${p}_fb`)}>${grooves}</g>${stipple}</svg>`;
+      ctx.strokeStyle = d ? 'rgba(252,165,165,0.42)' : 'rgba(255,255,255,0.78)';
+      ctx.lineWidth = 0.85;
+      cdTraceCrestStroke(ctx, ridge.pts, ridge.sh, W, boxR);
+      ctx.stroke();
+
+      // 1:1 比例精致小音符点缀
+      const noteCol = d ? '#FFA3A3' : '#D93838';
+      ctx.fillStyle = noteCol;
+      ctx.strokeStyle = noteCol;
+      ctx.globalAlpha = d ? 0.62 : 0.56;
+      const drawTinyNote = (nx, ny, dbl) => {
+        ctx.beginPath(); ctx.ellipse(nx, ny, 1.5, 0.95, -0.35, 0, Math.PI * 2); ctx.fill();
+        ctx.lineWidth = 0.72; ctx.lineCap = 'round';
+        if (dbl) {
+          ctx.beginPath(); ctx.ellipse(nx + 7, ny - 0.6, 1.45, 0.95, -0.35, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(nx + 1.2, ny - 0.3); ctx.lineTo(nx + 1.2, ny - 4.0); ctx.lineTo(nx + 8.2, ny - 4.5); ctx.lineTo(nx + 8.2, ny - 0.9); ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.moveTo(nx + 1.3, ny - 0.3); ctx.lineTo(nx + 1.3, ny - 4.1); ctx.quadraticCurveTo(nx + 3.8, ny - 4.6, nx + 5.2, ny - 3.3); ctx.stroke();
+        }
+      };
+      if (W > 220) drawTinyNote(Math.round(W * 0.22), 8.0, false);
+      if (W > 360) drawTinyNote(Math.round(W * 0.64), 7.2, true);
+      ctx.globalAlpha = 1;
     }
 
-    const res = { topSvg, cornerSvg };
-    COMPOSER_DECOR_CACHE.set(key, res);
-    return res;
+    // 末步用外框圆角矩形精确镂空，确保顶沿饰带只与外框圆弧外沿刚好接触，0 像素压住外框或侵入框内
+    const bezel = 3.5;
+    const punchR = boxR + bezel;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(-bezel, 14 - bezel, W + bezel * 2, Math.max(80, H + 60), punchR);
+    } else {
+      const px = -bezel, py = 14 - bezel, pw2 = W + bezel * 2, ph2 = Math.max(80, H + 60);
+      ctx.moveTo(px + punchR, py);
+      ctx.arcTo(px + pw2, py, px + pw2, py + ph2, punchR);
+      ctx.arcTo(px + pw2, py + ph2, px, py + ph2, punchR);
+      ctx.arcTo(px, py + ph2, px, py, punchR);
+      ctx.arcTo(px, py, px + pw2, py, punchR);
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
+    // 边角冰晶与氛围微粒位于对话框内部（.surface-composer-card），底色由外角边缘向框内平滑递减至 0
+    const dpr = lowSpec ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+    const pw = Math.max(1, Math.round(W * dpr));
+    const ph = Math.max(1, Math.round(H * dpr));
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const d = polarity === 'dark';
+    const dotScale = lowSpec ? 0.55 : 1;
+
+    // 锚定在外角顶点处的 5 段平滑径向衰减渐变：外沿最浓，向对话框内部逐层淡化归零
+    const drawCornerGlow = (cx, cy, rad, col, op0) => {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      g.addColorStop(0, `rgba(${col},${op0.toFixed(3)})`);
+      g.addColorStop(0.28, `rgba(${col},${(op0 * 0.56).toFixed(3)})`);
+      g.addColorStop(0.56, `rgba(${col},${(op0 * 0.22).toFixed(3)})`);
+      g.addColorStop(0.80, `rgba(${col},${(op0 * 0.06).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = g;
+      const x0 = Math.max(0, Math.floor(cx - rad));
+      const y0 = Math.max(0, Math.floor(cy - rad));
+      const x1 = Math.min(W, Math.ceil(cx + rad));
+      const y1 = Math.min(H, Math.ceil(cy + rad));
+      if (x1 > x0 && y1 > y0) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    };
+
+    if (themeId === 'winter-snow') {
+      drawCornerGlow(W, 0, 148, d ? '124,181,249' : '157,199,245', d ? 0.28 : 0.36);
+      drawCornerGlow(0, H, 92, d ? '124,181,249' : '157,199,245', d ? 0.22 : 0.28);
+      ctx.save();
+      ctx.strokeStyle = d ? '#CFE7FF' : '#7AAEE6';
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = d ? 0.30 : 0.36;
+      cdDrawFrostFern(ctx, W - 104, 0, Math.PI * 0.54, 10, 2);
+      cdDrawFrostFern(ctx, W - 74, 0, Math.PI * 0.58, 13, 3);
+      cdDrawFrostFern(ctx, W - 44, 0, Math.PI * 0.64, 15, 3);
+      cdDrawFrostFern(ctx, W - 12, 4, Math.PI * 0.78, 17, 3);
+      cdDrawFrostFern(ctx, W - 1, Math.min(22, H * 0.26), Math.PI * 0.88, 15, 3);
+      cdDrawFrostFern(ctx, W - 1, Math.min(44, H * 0.52), Math.PI * 0.96, 13, 2);
+      cdDrawFrostFern(ctx, W - 1, Math.min(68, H * 0.78), Math.PI * 1.04, 10, 2);
+      cdDrawFrostFern(ctx, 1, H - 7, -Math.PI * 0.16, 11, 2);
+      cdDrawFrostFern(ctx, 12, H - 1, -Math.PI * 0.40, 9, 2);
+      ctx.restore();
+      cdDrawStippleCorners(ctx, W, H, 619, Math.round(230 * dotScale), d ? '#A5D0FC' : '#74AEED', '#FFFFFF', d);
+    } else if (themeId === 'meadow-soft') {
+      const inkRgb = d ? '212,216,221' : '20,22,24';
+      const ink = d ? '#D4D8DD' : '#141618';
+      drawCornerGlow(W, 0, 140, inkRgb, d ? 0.22 : 0.20);
+      drawCornerGlow(0, H, 88, inkRgb, d ? 0.17 : 0.15);
+      ctx.save();
+      ctx.fillStyle = `rgba(${inkRgb},${d ? 0.11 : 0.10})`;
+      ctx.beginPath();
+      ctx.moveTo(W - 60, 0);
+      ctx.bezierCurveTo(W - 36, 10, W - 22, 6, W, 22);
+      ctx.lineTo(W, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${inkRgb},${d ? 0.18 : 0.16})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(W - 36, 0);
+      ctx.bezierCurveTo(W - 22, 10, W - 12, 16, W, 14);
+      ctx.stroke();
+      ctx.restore();
+      cdDrawStippleCorners(ctx, W, H, 219, Math.round(200 * dotScale), ink, d ? '#F0F2F5' : '#40454B', d);
+    } else if (themeId === 'spring-blossom') {
+      drawCornerGlow(W, 0, 144, '196,181,253', d ? 0.22 : 0.28);
+      drawCornerGlow(0, H, 90, d ? '110,231,183' : '134,239,172', d ? 0.18 : 0.24);
+      cdDrawStippleCorners(ctx, W, H, 319, Math.round(200 * dotScale), d ? '#C4B5FD' : '#A78BFA', d ? '#F9A8D4' : '#F472B6', d);
+    } else if (themeId === 'summer-rain') {
+      drawCornerGlow(W, 0, 144, d ? '45,212,191' : '125,211,252', d ? 0.24 : 0.30);
+      drawCornerGlow(0, H, 86, d ? '45,212,191' : '125,211,252', d ? 0.16 : 0.22);
+      cdDrawStippleCorners(ctx, W, H, 420, Math.round(180 * dotScale), d ? '#5EEAD4' : '#38BDF8', '#FFFFFF', d);
+      const r2 = cdMkRng(419);
+      const dn = Math.round(24 * (lowSpec ? 0.65 : 1));
+      for (let i = 0; i < dn; i += 1) {
+        const dist = Math.pow(r2(), 1.85);
+        const x = W - 4 - dist * Math.min(78, W * 0.25);
+        const y = 4 + Math.pow(r2(), 1.3) * Math.max(14, H - 14);
+        const rad = 0.9 + r2() * 1.45 * (1 - dist * 0.5);
+        ctx.globalAlpha = (1 - dist * 0.78) * (d ? 0.34 : 0.42);
+        ctx.fillStyle = d ? 'rgba(153,246,228,0.14)' : 'rgba(224,247,250,0.65)';
+        ctx.strokeStyle = d ? '#99F6E4' : '#0EA5A4';
+        ctx.lineWidth = 0.45;
+        ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath(); ctx.arc(x - rad * 0.3, y - rad * 0.3, rad * 0.28, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    } else if (themeId === 'autumn-maple') {
+      drawCornerGlow(W, 0, 144, d ? '251,146,60' : '253,186,116', d ? 0.24 : 0.28);
+      drawCornerGlow(0, H, 90, d ? '245,158,11' : '253,230,138', d ? 0.18 : 0.24);
+      cdDrawStippleCorners(ctx, W, H, 519, Math.round(200 * dotScale), d ? '#FB923C' : '#EA7430', d ? '#FDE68A' : '#F59E0B', d);
+    } else {
+      drawCornerGlow(W, 0, 142, d ? '255,122,122' : '244,138,138', d ? 0.22 : 0.26);
+      drawCornerGlow(0, H, 84, d ? '255,122,122' : '244,138,138', d ? 0.14 : 0.18);
+      ctx.save();
+      ctx.strokeStyle = d ? '#FFA8A8' : '#DC4848';
+      ctx.lineWidth = 0.45;
+      for (let rad = 10; rad <= 46; rad += 3.6) {
+        ctx.globalAlpha = Math.max(0.03, 0.22 - rad * 0.004);
+        ctx.beginPath();
+        ctx.arc(W - 6, 12, rad, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      cdDrawStippleCorners(ctx, W, H, 119, Math.round(180 * dotScale), d ? '#FF9494' : '#E86868', d ? '#F5C451' : '#E5A93C', d);
+    }
   };
 
   // 标记官方附着在输入框上的节日积雪/结霜装饰层（开启本插件「输入框边角纹理」时通过 CSS 隐藏，关闭时立即恢复）
@@ -2139,10 +2562,35 @@ ${tokenLines}
     });
   };
 
+  let decorResizeObs = null;
+  let decorResizeTimer = 0;
+  let decorObservedHosts = new WeakSet();
+
   const clearComposerDecor = () => {
+    if (decorResizeTimer) { clearTimeout(decorResizeTimer); decorResizeTimer = 0; }
+    if (decorResizeObs) { try { decorResizeObs.disconnect(); } catch {} decorResizeObs = null; }
+    decorObservedHosts = new WeakSet();
     document.querySelectorAll('.atk-composer-top-art, .atk-composer-corner-art').forEach((el) => el.remove());
     document.querySelectorAll('[data-atk-composer-host="1"]').forEach((el) => el.removeAttribute('data-atk-composer-host'));
     document.querySelectorAll('[data-atk-composer-card-host="1"]').forEach((el) => el.removeAttribute('data-atk-composer-card-host'));
+  };
+
+  const ensureDecorResizeObserver = () => {
+    if (decorResizeObs || typeof ResizeObserver !== 'function') return;
+    decorResizeObs = new ResizeObserver(() => {
+      if (disposed || document.hidden) return;
+      if (decorResizeTimer) clearTimeout(decorResizeTimer);
+      // 65ms 防抖：吞掉小窗切换会话时官方 L7 padding-left 56px 瞬时跳变，等尺寸稳定后再 1:1 精准重绘
+      decorResizeTimer = setTimeout(() => {
+        decorResizeTimer = 0;
+        if (disposed || document.hidden) return;
+        const st = readState();
+        const cfg = readSettings();
+        const th = findThemeById(st.themeId);
+        const pol = !th ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+        syncComposerDecor(th, pol, cfg);
+      }, 65);
+    });
   };
 
   const syncComposerDecor = (theme, polarity, cfg) => {
@@ -2152,24 +2600,48 @@ ${tokenLines}
       return;
     }
     const lowSpec = Boolean(cfg.lowSpecMode);
-    const sig = `${theme.id}|${polarity}|${lowSpec ? 1 : 0}`;
-    const svgs = buildComposerDecorSvgs(theme.id, polarity, lowSpec);
+    const baseSig = `${theme.id}|${polarity}|${lowSpec ? 1 : 0}`;
     const hosts = findComposerTargets();
     const activeHosts = new Set(hosts);
+    ensureDecorResizeObserver();
 
     // 清理已失效宿主上的残留节点
     document.querySelectorAll('[data-atk-composer-host="1"]').forEach((el) => {
       if (!activeHosts.has(el)) {
         el.removeAttribute('data-atk-composer-host');
-        el.querySelectorAll(':scope > .atk-composer-top-art').forEach((n) => n.remove());
+        el.querySelectorAll(':scope > .atk-composer-top-art, :scope > .atk-composer-corner-art').forEach((n) => n.remove());
       }
     });
 
     for (const host of hosts) {
       const innerCard = host.querySelector(':scope > .surface-composer-card') || host.querySelector('.surface-composer-card') || host;
-      host.setAttribute('data-atk-composer-host', '1');
-      innerCard.setAttribute('data-atk-composer-card-host', '1');
-      tagOfficialComposerDecor(host, innerCard);
+      if (host.getAttribute('data-atk-composer-host') !== '1') host.setAttribute('data-atk-composer-host', '1');
+      if (innerCard.getAttribute('data-atk-composer-card-host') !== '1') innerCard.setAttribute('data-atk-composer-card-host', '1');
+      // 清理曾挂在 host 外层的角纹节点，确保冰晶/角纹正确归位到对话框内部卡片
+      if (innerCard !== host) {
+        host.querySelectorAll(':scope > .atk-composer-corner-art').forEach((n) => n.remove());
+      }
+      const childSig = `${host.childElementCount}|${innerCard.childElementCount}|${host.parentElement?.childElementCount || 0}`;
+      if (host.__atkOfficialTagSig !== childSig) {
+        host.__atkOfficialTagSig = childSig;
+        tagOfficialComposerDecor(host, innerCard);
+      }
+      if (decorResizeObs && !decorObservedHosts.has(host)) {
+        decorObservedHosts.add(host);
+        try { decorResizeObs.observe(host); } catch {}
+      }
+
+      const hr = host.getBoundingClientRect();
+      const cr = innerCard.getBoundingClientRect();
+      let boxR = 22;
+      try {
+        const parsedR = parseFloat(getComputedStyle(host).borderTopLeftRadius);
+        if (Number.isFinite(parsedR) && parsedR > 0) boxR = Math.max(10, Math.min(30, parsedR));
+      } catch {}
+      const topW = Math.max(120, Math.round(hr.width));
+      const topH = 26;
+      const cornerW = Math.max(120, Math.round(cr.width || hr.width));
+      const cornerH = Math.max(40, Math.round(cr.height || hr.height));
 
       let topEl = host.querySelector(':scope > .atk-composer-top-art');
       if (!topEl) {
@@ -2178,9 +2650,24 @@ ${tokenLines}
         topEl.setAttribute('aria-hidden', 'true');
         host.prepend(topEl);
       }
-      if (topEl.getAttribute('data-atk-decor-sig') !== sig) {
-        topEl.innerHTML = svgs.topSvg;
-        topEl.setAttribute('data-atk-decor-sig', sig);
+      if (topEl.style.left) topEl.style.left = '';
+      if (topEl.style.right) topEl.style.right = '';
+      let topCv = topEl.querySelector(':scope > canvas');
+      if (!topCv) {
+        topEl.innerHTML = '';
+        topCv = markNode(document.createElement('canvas'));
+        topEl.appendChild(topCv);
+      }
+      const topSig = `${baseSig}|${topW}x${topH}|${Math.round(boxR)}`;
+      const prevTopW = Number(topEl.getAttribute('data-atk-decor-w') || 0);
+      const prevTopR = Number(topEl.getAttribute('data-atk-decor-r') || 0);
+      const prevTopBase = topEl.getAttribute('data-atk-decor-base') || '';
+      if (prevTopBase !== baseSig || Math.abs(topW - prevTopW) >= 2 || Math.abs(Math.round(boxR) - prevTopR) >= 1) {
+        drawComposerTopCanvas(topCv, topW, topH, theme.id, polarity, lowSpec, boxR);
+        topEl.setAttribute('data-atk-decor-sig', topSig);
+        topEl.setAttribute('data-atk-decor-base', baseSig);
+        topEl.setAttribute('data-atk-decor-w', String(topW));
+        topEl.setAttribute('data-atk-decor-r', String(Math.round(boxR)));
       }
 
       let cornerEl = innerCard.querySelector(':scope > .atk-composer-corner-art');
@@ -2190,9 +2677,22 @@ ${tokenLines}
         cornerEl.setAttribute('aria-hidden', 'true');
         innerCard.prepend(cornerEl);
       }
-      if (cornerEl.getAttribute('data-atk-decor-sig') !== sig) {
-        cornerEl.innerHTML = svgs.cornerSvg;
-        cornerEl.setAttribute('data-atk-decor-sig', sig);
+      let cornerCv = cornerEl.querySelector(':scope > canvas');
+      if (!cornerCv) {
+        cornerEl.innerHTML = '';
+        cornerCv = markNode(document.createElement('canvas'));
+        cornerEl.appendChild(cornerCv);
+      }
+      const cornerSig = `${baseSig}|${cornerW}x${cornerH}`;
+      const prevCW = Number(cornerEl.getAttribute('data-atk-decor-w') || 0);
+      const prevCH = Number(cornerEl.getAttribute('data-atk-decor-h') || 0);
+      const prevCBase = cornerEl.getAttribute('data-atk-decor-base') || '';
+      if (prevCBase !== baseSig || Math.abs(cornerW - prevCW) >= 2 || Math.abs(cornerH - prevCH) >= 2) {
+        drawComposerCornerCanvas(cornerCv, cornerW, cornerH, theme.id, polarity, lowSpec);
+        cornerEl.setAttribute('data-atk-decor-sig', cornerSig);
+        cornerEl.setAttribute('data-atk-decor-base', baseSig);
+        cornerEl.setAttribute('data-atk-decor-w', String(cornerW));
+        cornerEl.setAttribute('data-atk-decor-h', String(cornerH));
       }
     }
   };
@@ -2237,14 +2737,12 @@ ${tokenLines}
       if (strongContrast) html.setAttribute('data-atk-contrast', 'strong');
       else html.removeAttribute('data-atk-contrast');
       // 兼容属性（供音乐律动 extras.css 使用）
-      html.setAttribute('data-ncm-theme', polarity);
       ensureStyleTag('atk-theme-vars', buildThemeVarsCss(theme, polarity, strongContrast));
       ensureStyleTag('atk-theme-extras', theme.extrasCss || '');
     } else {
       html.removeAttribute('data-atk-mode');
       html.removeAttribute('data-atk-theme-id');
       html.removeAttribute('data-atk-contrast');
-      html.removeAttribute('data-ncm-theme');
       ensureStyleTag('atk-theme-vars', '');
       ensureStyleTag('atk-theme-extras', '');
     }
@@ -2272,22 +2770,22 @@ ${tokenLines}
   };
   const COMPOSER_FOCUS_SEL = '#antigravity\\.agentSidePanelInputBox, [id="antigravity.agentSidePanelInputBox"], .surface-composer';
   const syncComposerFocus = () => {
-    if (disposed || !document.documentElement) return;
+    const html = document.documentElement;
+    if (disposed || !html) return;
     let focused = false;
     if (document.hasFocus()) {
-      const composers = document.querySelectorAll(COMPOSER_FOCUS_SEL);
-      for (let i = 0; i < composers.length; i += 1) {
-        try {
-          if (composers[i].matches(':focus-within')) { focused = true; break; }
-        } catch {}
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae !== html) {
+        focused = Boolean(ae.closest?.(COMPOSER_FOCUS_SEL));
       }
       if (!focused) {
-        const ae = document.activeElement;
-        focused = Boolean(ae && ae !== document.body && ae.closest?.(COMPOSER_FOCUS_SEL));
+        const primary = getPrimaryComposer();
+        try { if (primary && primary.matches(':focus-within')) focused = true; } catch {}
       }
     }
-    if (focused) document.documentElement.setAttribute('data-atk-composer-focused', '1');
-    else document.documentElement.removeAttribute('data-atk-composer-focused');
+    const wasFocused = html.getAttribute('data-atk-composer-focused') === '1';
+    if (focused && !wasFocused) html.setAttribute('data-atk-composer-focused', '1');
+    else if (!focused && wasFocused) html.removeAttribute('data-atk-composer-focused');
   };
   addListener(document, 'focusin', syncComposerFocus, true);
   addListener(document, 'focusout', () => { syncComposerFocus(); setTimeout(syncComposerFocus, 0); }, true);
@@ -2343,27 +2841,47 @@ ${tokenLines}
     }
   });
 
-  // 监听原生设置弹窗打开（按需挂载设置页开关按钮）
+  // 监听原生设置弹窗打开（过滤自身 UI 变动防自触发，并借 requestIdleCallback 避开流式打字/动画帧）
   let obsTimer = 0;
-  const domObs = new MutationObserver(() => {
-    if (disposed || document.hidden || obsTimer) return;
-    const isStreaming = document.documentElement?.getAttribute('data-ncm-streaming') === '1';
+  let obsIdleId = 0;
+  const runDomObsWork = () => {
+    obsIdleId = 0;
+    if (disposed || document.hidden) return;
+    const st = readState();
+    const theme = findThemeById(st.themeId);
+    const pol = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+    if (document.querySelector('[data-slot="toggle-group"]')) {
+      ensureSettingsButtons(theme, pol);
+      ensureSettingsPanel(false);
+    }
+    syncSidecarTheme(theme, pol, false);
+    syncPluginLogo(theme, pol);
+    syncSidebarIcons(theme, pol, readSettings());
+    syncModalOpenState();
+    tagOfficialContextRing();
+    if (document.querySelector('[data-radix-popper-content-wrapper], [data-slot="popover-content"]')) {
+      scanVisibleOfficialPopovers();
+    }
+  };
+  const domObs = new MutationObserver((mutations) => {
+    if (disposed || document.hidden || obsTimer || obsIdleId) return;
+    let hasExternal = false;
+    const checkN = Math.min(mutations.length, 8);
+    for (let i = 0; i < checkN; i += 1) {
+      const t = mutations[i]?.target;
+      if (t && t.nodeType === 1 && (t.hasAttribute?.('data-atk-owned') || t.closest?.('[data-atk-owned="1"]'))) continue;
+      hasExternal = true;
+      break;
+    }
+    if (!hasExternal) return;
+    const isStreaming = document.documentElement?.getAttribute('data-atk-streaming') === '1';
     obsTimer = setTimeout(() => {
       obsTimer = 0;
-      if (!disposed && !document.hidden) {
-        const st = readState();
-        const theme = findThemeById(st.themeId);
-        const pol = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
-        ensureSettingsButtons(theme, pol);
-        ensureSettingsPanel(false);
-        syncSidecarTheme(theme, pol, false);
-        syncPluginLogo(theme, pol);
-        syncSidebarIcons(theme, pol, readSettings());
-        syncModalOpenState();
-        tagOfficialContextRing();
-        if (document.querySelector('[data-radix-popper-content-wrapper], [data-slot="popover-content"]')) {
-          scanVisibleOfficialPopovers();
-        }
+      if (disposed || document.hidden) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        obsIdleId = window.requestIdleCallback(runDomObsWork, { timeout: 1200 });
+      } else {
+        runDomObsWork();
       }
     }, isStreaming ? 2400 : 900);
   });
@@ -2401,7 +2919,7 @@ ${tokenLines}
     let checkHoliday = false;
     for (let i = 0; i < mutations.length; i += 1) {
       const name = String(mutations[i]?.attributeName || '');
-      if (!name || name.startsWith('data-atk-') || name.startsWith('data-ncm-')) continue;
+      if (!name || name.startsWith('data-atk-')) continue;
       if (name === 'style') checkStyle = true;
       else if (HOLIDAY_ATTR_RE.test(name) || name === 'class') checkHoliday = true;
     }
@@ -2418,11 +2936,14 @@ ${tokenLines}
   window.__ATK_DISPOSE__ = () => {
     if (disposed) return;
     disposed = true;
-    if (obsTimer) clearTimeout(obsTimer);
-    if (prefsPushTimer) clearTimeout(prefsPushTimer);
+    if (obsTimer) { clearTimeout(obsTimer); obsTimer = 0; }
+    if (obsIdleId && typeof window.cancelIdleCallback === 'function') { window.cancelIdleCallback(obsIdleId); obsIdleId = 0; }
+    if (prefsPushTimer) { clearTimeout(prefsPushTimer); prefsPushTimer = 0; }
+    if (autoQuotaTimer) { clearTimeout(autoQuotaTimer); autoQuotaTimer = 0; }
     if (liveTimerId) clearInterval(liveTimerId);
     if (dockAlignTimer) clearInterval(dockAlignTimer);
     if (switchClearRaf) { cancelAnimationFrame(switchClearRaf); switchClearRaf = 0; }
+    if (switchClearTimer) { clearTimeout(switchClearTimer); switchClearTimer = 0; }
     domObs.disconnect();
     htmlStyleObs.disconnect();
     if (typeof activeExtrasDispose === 'function') {
@@ -2441,7 +2962,7 @@ ${tokenLines}
     clearComposerDecor();
     const html = document.documentElement;
     if (html) {
-      for (const a of ['data-atk-mode', 'data-atk-theme-id', 'data-atk-contrast', 'data-atk-modal-open', 'data-atk-official-holiday', 'data-atk-switching', 'data-ncm-theme', 'data-atk-window-hidden', 'data-atk-has-dock', 'data-atk-live-card-open', 'data-atk-composer-focused', 'data-atk-quota-probing', ...FEATURE_META.map((f) => f.attr)]) {
+      for (const a of ['data-atk-mode', 'data-atk-theme-id', 'data-atk-contrast', 'data-atk-modal-open', 'data-atk-official-holiday', 'data-atk-switching', 'data-atk-window-hidden', 'data-atk-has-dock', 'data-atk-live-card-open', 'data-atk-composer-focused', 'data-atk-quota-probing', ...FEATURE_META.map((f) => f.attr)]) {
         html.removeAttribute(a);
       }
     }

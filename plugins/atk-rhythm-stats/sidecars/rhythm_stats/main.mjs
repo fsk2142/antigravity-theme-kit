@@ -82,6 +82,6 @@ if (!isStandalone) {
   });
   server.listen(port, '127.0.0.1', () => {
     const addr = server.address();
-    console.log(`[ncm-rhythm-stats standalone] http://127.0.0.1:${addr.port}/global`);
+    console.log(`[atk-rhythm-stats standalone] http://127.0.0.1:${addr.port}/global`);
   });
 }

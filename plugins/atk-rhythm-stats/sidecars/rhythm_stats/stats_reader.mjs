@@ -1,5 +1,5 @@
 /**
- * 网易云音乐标准红主题 — Antigravity 本地 SQLite 离线被动统计读取器 (v1.0.0)
+ * Antigravity Theme Kit — 本地 SQLite 离线被动统计读取器 (v1.0.0)
  *
  * 100% 离线只读解析 ~/.gemini/antigravity/conversations/<uuid>.db
  * 零网络请求、零外部依赖（基于 Node 22.13+ 内置 node:sqlite DatabaseSync）

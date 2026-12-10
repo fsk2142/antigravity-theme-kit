@@ -1,10 +1,10 @@
 {
-  "name": "ncm-rhythm-stats",
+  "name": "atk-rhythm-stats",
   "display_name": "用量统计",
   "version": "1.0.0",
   "logo": "assets/logo.svg",
   "description": "离线只读本地 SQLite 的 Antigravity 用量统计原生插件（4 项 KPI、90 天活跃热力图、每日堆叠趋势、模型排行与 CSV 导出，自动跟随当前主题配色）。",
   "author": {
-    "name": "antigravity-theme-netease-red"
+    "name": "antigravity-theme-kit"
   }
 }

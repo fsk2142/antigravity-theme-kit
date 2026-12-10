@@ -1,21 +1,21 @@
 /* NetEase Red 专属轻量化点缀样式（侧栏双态/运行旋转、▶/❚❚ 键与通用微交互已统一上浮至 core/base.css） */
 
-html[data-ncm-theme]:not(#__ncm_s) :is(a.inline-pill[href^="file:"], a.inline-pill[href^="vscode-"], .inline-pill[data-uri^="file:"]) {
-  background-color: var(--ncm-code-inline-bg) !important;
+html[data-atk-mode]:not(#__atk_s) :is(a.inline-pill[href^="file:"], a.inline-pill[href^="vscode-"], .inline-pill[data-uri^="file:"]) {
+  background-color: var(--atk-code-inline) !important;
   border-color: rgba(236, 65, 65, 0.28) !important;
-  color: var(--ncm-red-link) !important;
+  color: var(--atk-accent-link) !important;
 }
 
-html[data-ncm-theme]:not(#__ncm_s) :is(a.inline-pill[href^="file:"], a.inline-pill[href^="vscode-"], .inline-pill[data-uri^="file:"]):hover {
-  background-color: var(--ncm-red-soft) !important;
+html[data-atk-mode]:not(#__atk_s) :is(a.inline-pill[href^="file:"], a.inline-pill[href^="vscode-"], .inline-pill[data-uri^="file:"]):hover {
+  background-color: var(--atk-accent-soft) !important;
   border-color: rgba(236, 65, 65, 0.48) !important;
 }
 
 /* 乐评风双音符水印 Markdown 引用块 */
-html[data-ncm-theme]:not(#__ncm_s) :is([data-markdown-root], .prose, .markdown) blockquote {
+html[data-atk-mode]:not(#__atk_s) :is([data-markdown-root], .prose, .markdown) blockquote {
   border-left: 3px solid #EC4141 !important;
   background-color: rgba(236, 65, 65, 0.045) !important;
-  color: var(--ncm-text-2) !important;
+  color: var(--atk-text2) !important;
   background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M9%2018V5l12-2v13%22%20fill%3D%22none%22%20stroke%3D%22rgba(236%2C65%2C65%2C0.22)%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Ccircle%20cx%3D%226%22%20cy%3D%2218%22%20r%3D%222.8%22%20fill%3D%22rgba(236%2C65%2C65%2C0.22)%22%2F%3E%3Ccircle%20cx%3D%2218%22%20cy%3D%2216%22%20r%3D%222.8%22%20fill%3D%22rgba(236%2C65%2C65%2C0.22)%22%2F%3E%3C%2Fsvg%3E") !important;
   background-repeat: no-repeat !important;
   background-position: calc(100% - 10px) 8px !important;
@@ -25,9 +25,9 @@ html[data-ncm-theme]:not(#__ncm_s) :is([data-markdown-root], .prose, .markdown) 
 }
 
 /* 代码块音轨标题栏小唱片灯 */
-html[data-ncm-theme]:not(#__ncm_s) [data-ncm-track-hdr="1"] {
+html[data-atk-mode]:not(#__atk_s) [data-atk-track-hdr="1"] {
   border-top: 2px solid rgba(236, 65, 65, 0.42) !important;
-  background-color: var(--ncm-code-banner-bg) !important;
+  background-color: var(--atk-code-banner) !important;
   background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2012%2012%22%3E%3Ccircle%20cx%3D%226%22%20cy%3D%226%22%20r%3D%224.5%22%20fill%3D%22%231D1D22%22%20stroke%3D%22%23EC4141%22%20stroke-width%3D%221.2%22%2F%3E%3Ccircle%20cx%3D%226%22%20cy%3D%226%22%20r%3D%221.7%22%20fill%3D%22%23EC4141%22%2F%3E%3C%2Fsvg%3E") !important;
   background-repeat: no-repeat !important;
   background-position: 10px center !important;

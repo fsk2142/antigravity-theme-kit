@@ -4,8 +4,8 @@
  *
  * 自动扫描 themes/<id>/theme.json（及可选 extras.css / extras.js），
  * 打包下发至 Antigravity 主窗口与 Swarm 帧，同时提供本地回环统计与实时遥测接口：
- *   - GET http://127.0.0.1:18765/ncm-stats?days=30  （离线 SQLite 用量统计，60s 内存缓存）
- *   - GET http://127.0.0.1:18765/ncm-live           （当前活跃会话实时速度/上下文/缓存率，2s 微缓存）
+ *   - GET http://127.0.0.1:18765/atk-stats?days=30  （离线 SQLite 用量统计，60s 内存缓存）
+ *   - GET http://127.0.0.1:18765/atk-live           （当前活跃会话实时速度/上下文/缓存率，2s 微缓存）
  *   - GET http://127.0.0.1:18765/health             （健康检查）
  */
 
@@ -285,14 +285,14 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
       try {
         const u = new URL(req.url || '/', 'http://127.0.0.1');
         const nocache = u.searchParams.get('nocache') === '1';
-        if (u.pathname === '/ncm-stats') {
+        if (u.pathname === '/atk-stats') {
           const { json, cached } = getCachedStatsJson(u.searchParams.get('days') || '30', nocache);
           res.setHeader('X-ATK-Cache', cached ? 'HIT' : 'MISS');
           res.writeHead(200);
           res.end(json);
           return;
         }
-        if (u.pathname === '/ncm-live') {
+        if (u.pathname === '/atk-live') {
           const { json, cached } = getCachedLiveJson(u.searchParams.get('cid') || '', nocache);
           res.setHeader('X-ATK-Cache', cached ? 'HIT' : 'MISS');
           res.writeHead(200);
@@ -484,6 +484,7 @@ ${rawJs}
 
 let _payloadFileSig = '';
 let _payloadCache = null;
+let _lastPayloadStatAt = 0;
 
 function computePayloadFileSig() {
   const parts = [];
@@ -509,6 +510,9 @@ function computePayloadFileSig() {
 }
 
 function loadPayload() {
+  const now = Date.now();
+  if (_payloadCache && (now - _lastPayloadStatAt) < 10_000) return _payloadCache;
+  _lastPayloadStatAt = now;
   const sig = computePayloadFileSig();
   if (_payloadCache && sig === _payloadFileSig) return _payloadCache;
   const baseCss = fs.readFileSync(path.join(__dirname, 'base.css'), 'utf8');
@@ -521,8 +525,8 @@ function loadPayload() {
     version: VERSION,
     baseCss,
     themes,
-    statsUrl: `http://127.0.0.1:${basePort}/ncm-stats`,
-    liveUrl: `http://127.0.0.1:${basePort}/ncm-live`,
+    statsUrl: `http://127.0.0.1:${basePort}/atk-stats`,
+    liveUrl: `http://127.0.0.1:${basePort}/atk-live`,
     prefsUrl: `http://127.0.0.1:${basePort}/atk-prefs`,
   };
   const bundleJson = JSON.stringify(bundle);
@@ -718,7 +722,7 @@ async function runDaemon(extraPorts) {
       const hits = await discoverActiveTargets(extraPorts, false, heartbeatTick === 0);
       const aliveIds = new Set();
       heartbeatTick = (heartbeatTick + 1) % 5;
-      const expectedLiveUrl = `http://127.0.0.1:${statsServerPort || 18765}/ncm-live`;
+      const expectedLiveUrl = `http://127.0.0.1:${statsServerPort || 18765}/atk-live`;
       for (const { target } of hits) {
         const tid = target.id || target.webSocketDebuggerUrl;
         aliveIds.add(tid);

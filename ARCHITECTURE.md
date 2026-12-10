@@ -18,7 +18,7 @@ antigravity-theme-kit/
 │       ├── extras.js          # 可选：约 100 行纯矢量绘制声明，挂接到 window.__ATK_AMBIENT_ENGINE__
 │       └── extras.css         # 可选：主题专属样式微调
 ├── plugins/                   # 【L4 扩展插件层】
-│   └── ncm-rhythm-stats/      # 独立用量统计看板插件
+│   └── atk-rhythm-stats/      # 独立用量统计看板插件
 └── install.mjs                # 一键安装/卸载脚本
 ```
 
