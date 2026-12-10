@@ -220,12 +220,55 @@
             if (isBgTaskEl(sub[j])) { hasBgTask = true; break; }
           }
         }
-        // 3B：倒序扫描界面控件与状态节点（输入框及底部状态栏位于 DOM 尾部，零聊天区 span 洪泛）
+        // 3C：优先扫描最新一条 Agent 回复末尾的原生状态行（仅限最后一条气泡及其紧邻后继节点，绝不扫描整页父列表，零长对话内存抖动）
         if (!hasBgTask) {
+          const NON_PROSE_EXCL = '[data-atk-owned="1"], [data-testid="user-message-bubble"], .agy-user-bubble, [data-markdown-root], .prose, .markdown, pre, code, blockquote, table, aside, nav, [role="navigation"], [data-testid*="sidebar" i]';
+          const isTurnStatusBgEl = (el) => {
+            if (!el || el.childElementCount > 4 || el.getAttribute('aria-hidden') === 'true') return false;
+            const txt = String(el.textContent || '').trim();
+            if (!txt || txt.length > 64) return false;
+            if (
+              txt.indexOf('运行') === -1 && txt.indexOf('后台') === -1 &&
+              txt.indexOf('running') === -1 && txt.indexOf('Running') === -1 &&
+              txt.indexOf('background') === -1 && txt.indexOf('Background') === -1
+            ) return false;
+            if (ZERO_TASK_RE.test(txt) || !BG_TASK_RE.test(txt)) return false;
+            if (el.closest?.(NON_PROSE_EXCL)) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && r.right > 0 && r.left < window.innerWidth;
+          };
+          const bubbles = document.querySelectorAll('[data-testid="agent-message-bubble"]');
+          const tailRoots = [];
+          if (bubbles.length > 0) {
+            const lastBubble = bubbles[bubbles.length - 1];
+            tailRoots.push(lastBubble);
+            if (lastBubble.nextElementSibling) tailRoots.push(lastBubble.nextElementSibling);
+          } else {
+            let cur = mainBox.parentElement;
+            for (let up = 0; up < 4 && cur && cur !== document.body; up += 1) {
+              if (cur.previousElementSibling) { tailRoots.push(cur.previousElementSibling); break; }
+              cur = cur.parentElement;
+            }
+          }
+          for (let t = 0; t < tailRoots.length && !hasBgTask; t += 1) {
+            const root = tailRoots[t];
+            if (isTurnStatusBgEl(root)) { hasBgTask = true; break; }
+            const nodes = root.querySelectorAll('div, span, p, button, [role="status"]');
+            const startIdx = Math.max(0, nodes.length - 48);
+            for (let j = nodes.length - 1; j >= startIdx; j -= 1) {
+              if (isTurnStatusBgEl(nodes[j])) {
+                hasBgTask = true;
+                break;
+              }
+            }
+          }
+        }
+        // 3B：倒序扫描全局轻量状态控件（空闲时降频至每 3 秒一次，降低全文档选择器开销）
+        if (!hasBgTask && (findWorkingComposers._bgTick = ((findWorkingComposers._bgTick || 0) + 1) % 2) === 1) {
           const controls = document.querySelectorAll(
             'button, [role="button"], [role="status"], [data-testid*="task" i], [data-testid*="background" i], [data-testid*="running" i], [data-testid*="process" i], [aria-label*="后台" i], [aria-label*="background" i]'
           );
-          const stopAt = Math.max(0, controls.length - 200);
+          const stopAt = Math.max(0, controls.length - 120);
           for (let i = controls.length - 1; i >= stopAt; i -= 1) {
             if (isBgTaskEl(controls[i])) {
               hasBgTask = true;
@@ -270,6 +313,7 @@
     let rafId = 0;
     let pollTimer = 0;
     let watchdogTimer = 0;
+    let resizeTimer = 0;
     let switchResumeTimer = 0;
     let lastTs = 0;
     let tick = 0;
@@ -310,20 +354,24 @@
     let slowFrames = 0;
     let fastFrames = 0;
     // 巡游小队 & 足迹离屏精灵图集缓存（静态角色 1 帧，动态角色 4π 周期 32 帧懒烘焙，之后 100% 纯 drawImage 零渐变分配）
-    const SPR_W = 56;
-    const SPR_H = 58;
-    const SPR_OX = 28;
-    const SPR_OY = 42;
+    const SPR_W = 68;
+    const SPR_H = 64;
+    const SPR_OX = 34;
+    const SPR_OY = 52;
     const FP_W = 18;
     const FP_H = 12;
     const FP_OX = 9;
     const FP_OY = 6;
-    const ANIM_SLOTS = 32;
+    const ANIM_SLOTS = 48;
     const ANIM_PERIOD = Math.PI * 4;
     const paradeSpriteCache = new Map();
     const actorIsStatic = isParadeMode
       ? spec.parade.map((a) => /^\s*(?:function\s*)?\([^,)]*,\s*_/.test(String(a.draw)))
       : [];
+    const smoothstep = (t) => {
+      const x = Math.max(0, Math.min(1, t));
+      return x * x * (3 - 2 * x);
+    };
 
     const getParadeSprite = (idx, actor, phase, dark, dpr) => {
       const isStatic = actorIsStatic[idx];
@@ -332,20 +380,25 @@
         const norm = ((phase % ANIM_PERIOD) + ANIM_PERIOD) % ANIM_PERIOD;
         slot = Math.floor((norm / ANIM_PERIOD) * ANIM_SLOTS) % ANIM_SLOTS;
       }
-      const key = `${idx}|${dark ? 1 : 0}|${dpr}|${slot}`;
+      // 离屏超采样烘焙（非低配最低 1.5x、最高 2x），确保高光眼睛/渐变腮红/毛发细节在所有屏幕都像 Retina 矢量图般锐利
+      const bakeDpr = cachedLowSpec ? 1 : Math.min(2, Math.max(dpr, 1.5));
+      const key = `${idx}|${dark ? 1 : 0}|${bakeDpr}|${slot}`;
       let cv = paradeSpriteCache.get(key);
       if (cv) return cv;
       cv = document.createElement('canvas');
-      cv.width = Math.round(SPR_W * dpr);
-      cv.height = Math.round(SPR_H * dpr);
+      cv.width = Math.round(SPR_W * bakeDpr);
+      cv.height = Math.round(SPR_H * bakeDpr);
       const c2 = cv.getContext('2d');
       if (c2) {
-        c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c2.imageSmoothingEnabled = true;
+        c2.imageSmoothingQuality = 'high';
+        c2.setTransform(bakeDpr, 0, 0, bakeDpr, 0, 0);
         c2.translate(SPR_OX, SPR_OY);
         const bakePhase = isStatic ? 0 : (slot / ANIM_SLOTS) * ANIM_PERIOD;
-        actor.draw(c2, bakePhase, dark, rrect);
+        const ready = actor.draw(c2, bakePhase, dark, rrect);
+        if (ready === false) return cv;
       }
-      if (paradeSpriteCache.size > 260) paradeSpriteCache.clear();
+      if (paradeSpriteCache.size > 360) paradeSpriteCache.clear();
       paradeSpriteCache.set(key, cv);
       return cv;
     };
@@ -389,7 +442,7 @@
       }
       if (wsL !== wr.left) { wsL = wr.left; ambientCanvas.style.left = `${wr.left}px`; }
       if (wsT !== wr.top) { wsT = wr.top; ambientCanvas.style.top = `${wr.top}px`; }
-      const targetScale = cachedLowSpec ? 0.75 : 1;
+      const targetScale = cachedLowSpec ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.5);
       if (wsW !== wr.width || wsH !== wr.height || lastAmbScale !== targetScale) {
         wsW = wr.width;
         wsH = wr.height;
@@ -459,7 +512,7 @@
       const w = Math.max(120, Math.round(r.width - 20));
       const leftPx = Math.round(r.left + 10);
       const topPx = Math.max(4, Math.round(r.top - EQ_H + 3));
-      const dpr = cachedLowSpec ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+      const dpr = cachedLowSpec ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       if (entry.lastDisp !== 'block') { entry.lastDisp = 'block'; entry.canvas.style.display = 'block'; }
       if (entry.lastL !== leftPx) { entry.lastL = leftPx; entry.canvas.style.left = `${leftPx}px`; }
       if (entry.lastT !== topPx) { entry.lastT = topPx; entry.canvas.style.top = `${topPx}px`; }
@@ -474,7 +527,11 @@
           entry.canvas.width = pw;
           entry.canvas.height = ph;
         }
-        if (entry.ctx) entry.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (entry.ctx) {
+          entry.ctx.imageSmoothingEnabled = true;
+          entry.ctx.imageSmoothingQuality = 'high';
+          entry.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
       }
       entry.geomW = w;
       return true;
@@ -537,7 +594,7 @@
     const ensureLoopRunning = () => {
       if (disposed || document.hidden || cachedBlocked || rafId) return;
       if (Date.now() < switchPauseUntil) return;
-      const needAmbient = cachedWantAmbient || ambientAlpha > 0.01;
+      const needAmbient = (cachedWantAmbient && wsVisible) || ambientAlpha > 0.01;
       const needEq = eqPool.size > 0;
       if (needAmbient || needEq) {
         lastTs = 0;
@@ -582,13 +639,17 @@
             continue;
           }
           let fpEdge = 1;
-          if (fp.x < fadeZone) fpEdge = Math.max(0, fp.x / fadeZone);
-          else if (fp.x > w - fadeZone) fpEdge = Math.max(0, (w - fp.x) / fadeZone);
-          const fpAlpha = fp.life * 0.72 * fpEdge * entry.alpha;
+          if (fp.x < fadeZone) fpEdge = smoothstep(fp.x / fadeZone);
+          else if (fp.x > w - fadeZone) fpEdge = smoothstep((w - fp.x) / fadeZone);
+          const fpLifeEase = fp.life * fp.life;
+          const fpAlpha = fpLifeEase * 0.76 * fpEdge * entry.alpha;
           if (fpAlpha > 0.015) {
             const fpSpr = getFootprintSprite(cachedDark, fp.step, entry.lastDpr || 1);
+            const fpScale = 0.82 + 0.18 * fp.life;
+            const fw = FP_W * fpScale;
+            const fh = FP_H * fpScale;
             ctx.globalAlpha = fpAlpha;
-            ctx.drawImage(fpSpr, fp.x - FP_OX, fp.y - FP_OY, FP_W, FP_H);
+            ctx.drawImage(fpSpr, fp.x - fw * 0.5, fp.y - fh * 0.5, fw, fh);
           }
         }
       }
@@ -598,16 +659,17 @@
         const ax = entry.paradeX - offset;
         if (ax < -28 || ax > w + 28) continue;
         let edgeAlpha = 1;
-        if (ax < fadeZone) edgeAlpha = Math.max(0, (ax + 16) / (fadeZone + 16));
-        else if (ax > w - fadeZone) edgeAlpha = Math.max(0, (w + 16 - ax) / (fadeZone + 16));
+        if (ax < fadeZone) edgeAlpha = smoothstep((ax + 16) / (fadeZone + 16));
+        else if (ax > w - fadeZone) edgeAlpha = smoothstep((w + 16 - ax) / (fadeZone + 16));
         const finalA = edgeAlpha * entry.alpha;
         if (finalA <= 0.015) continue;
 
         const phase = entry.paradePhase - i * 0.72;
         const bounceAmp = actor.bounce != null ? actor.bounce : (actor.float ? 3.2 : 2.6);
+        const hopSin = Math.abs(Math.sin(phase));
         const hopY = actor.float
           ? -5 - Math.sin(phase) * bounceAmp
-          : -Math.abs(Math.sin(phase)) * bounceAmp;
+          : -hopSin * bounceAmp;
 
         const spr = getParadeSprite(i, actor, phase, cachedDark, entry.lastDpr || 1);
         ctx.save();
@@ -615,6 +677,11 @@
         ctx.translate(ax, GROUND_Y + hopY);
         if (actor.tilt) {
           ctx.rotate(Math.sin(phase) * actor.tilt);
+        }
+        // 陆地行走角色叠加克制的 ±2.7% 弹性挤压拉伸，悬浮角色保持平稳
+        if (!actor.float && bounceAmp > 0.5) {
+          const stretch = (hopSin - 0.45) * 0.055;
+          ctx.scale(1 - stretch, 1 + stretch);
         }
         ctx.drawImage(spr, -SPR_OX, -SPR_OY, SPR_W, SPR_H);
         ctx.restore();
@@ -688,32 +755,40 @@
         }
         for (let i = 0; i < particles.length; i += 1) {
           const p = particles[i];
+          // 三层景深视差（远 0.74 / 中 1.0 / 近 1.22）：按层微调飘速、尺寸与通透度
+          if (!p._depth) {
+            const tier = i % 3;
+            p._depth = tier === 0 ? 0.74 : (tier === 1 ? 1.0 : 1.22);
+            p._depthAlpha = tier === 0 ? 0.72 : (tier === 1 ? 1.0 : 1.12);
+          }
+          const dSpd = spd * (0.76 + 0.24 * p._depth);
           if (hasStep) {
-            spec.stepAmbient(p, spd, tick);
+            spec.stepAmbient(p, dSpd, tick);
           } else {
-            p.x += (p.vx + Math.sin(tick + p.phase) * 0.28) * spd;
-            p.y += p.vy * spd;
-            p.rot += (p.vrot || 0) * spd;
+            p.x += (p.vx + Math.sin(tick + p.phase) * 0.28) * dSpd;
+            p.y += p.vy * dSpd;
+            p.rot += (p.vrot || 0) * dSpd;
           }
           if (p.y > h + 30 || p.x < -38 || p.x > w + 38) {
             spec.resetAmbient(p, w, h, false);
           }
-          // 全屏飘落柔和系数 + 中央正文阅读区自动淡化（零 save/restore，直接矩阵写入）
+          // 全屏飘落柔和系数 + 中央正文阅读区自动淡化 + 景深矩阵缩放（零 save/restore）
           const nx = invW > 0 ? Math.abs(p.x * invW - 0.5) * 2 : 1;
           const edgeT = nx > 0.52 ? Math.min(1, (nx - 0.52) * 2.0833) : 0;
           const readZoneMul = 0.62 + 0.38 * edgeT * edgeT;
-          ambientCtx.globalAlpha = (p.alpha || 0.36) * baseMul * readZoneMul;
+          ambientCtx.globalAlpha = Math.min(1, (p.alpha || 0.36) * baseMul * readZoneMul * p._depthAlpha);
+          const dsc = sc * p._depth;
           if (p.rot) {
-            const c = Math.cos(p.rot) * sc;
-            const s = Math.sin(p.rot) * sc;
+            const c = Math.cos(p.rot) * dsc;
+            const s = Math.sin(p.rot) * dsc;
             ambientCtx.setTransform(c, s, -s, c, p.x * sc, p.y * sc);
           } else {
-            ambientCtx.setTransform(sc, 0, 0, sc, p.x * sc, p.y * sc);
+            ambientCtx.setTransform(dsc, 0, 0, dsc, p.x * sc, p.y * sc);
           }
           spec.drawAmbient(ambientCtx, p, cachedDark, rrect);
           p._px = Math.floor(p.x);
           p._py = Math.floor(p.y);
-          p._pr = Math.ceil((p.size > 4 ? p.size * 2.2 : (p.size || 1) * 32) + 8);
+          p._pr = Math.ceil(((p.size > 4 ? p.size * 2.2 : (p.size || 1) * 32) * p._depth) + 8);
         }
         ambientCtx.setTransform(sc, 0, 0, sc, 0, 0);
         ambientCtx.globalAlpha = 1;
@@ -779,7 +854,7 @@
         }
       }
 
-      const keepRunning = (cachedWantAmbient || ambientAlpha > 0.01) || eqPool.size > 0;
+      const keepRunning = ((cachedWantAmbient && wsVisible) || ambientAlpha > 0.01) || eqPool.size > 0;
       if (keepRunning) {
         rafId = requestAnimationFrame(frame);
       } else {
@@ -848,7 +923,7 @@
         try { spec.onSyncExtra(api); } catch {}
       }
 
-      if (!cachedWantAmbient && ambientAlpha <= 0.01 && eqPool.size === 0 && rafId) {
+      if (!(cachedWantAmbient && wsVisible) && ambientAlpha <= 0.01 && eqPool.size === 0 && rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
@@ -866,13 +941,19 @@
         sync();
       }
     };
-    const onFocus = () => { windowFocused = true; onVisibility(); };
+    const onFocus = () => { windowFocused = true; ensureLoopRunning(); };
     const onBlur = () => { windowFocused = false; };
 
     const onResize = () => {
       if (disposed) return;
-      if (ambientCanvas) syncAmbientRect();
-      for (const [anchor, entry] of eqPool.entries()) positionEqEntry(anchor, entry);
+      if (resizeTimer) clearTimeout(resizeTimer);
+      // 120ms 防抖：拖拽缩放窗口期间避免逐像素反复销毁重建全屏 Canvas GPU 纹理
+      resizeTimer = setTimeout(() => {
+        resizeTimer = 0;
+        if (disposed || document.hidden) return;
+        if (ambientCanvas) syncAmbientRect();
+        for (const [anchor, entry] of eqPool.entries()) positionEqEntry(anchor, entry);
+      }, 120);
     };
 
     const onUserInteract = () => { interactYieldUntil = Date.now() + 260; };
@@ -921,6 +1002,7 @@
       if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; }
       if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = 0; }
       if (switchResumeTimer) { clearTimeout(switchResumeTimer); switchResumeTimer = 0; }
+      if (resizeTimer) { clearTimeout(resizeTimer); resizeTimer = 0; }
       window.removeEventListener('resize', onResize);
       window.removeEventListener('wheel', onUserInteract, true);
       document.removeEventListener('scroll', onUserInteract, true);

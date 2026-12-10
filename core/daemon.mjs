@@ -12,7 +12,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -28,12 +30,13 @@ const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 const VERSION = '1.0.0';
 const DEFAULT_PORTS = [9222, 9223, 9229, 9333];
 const POLL_INTERVAL_MS = 3500;
-const PROC_SCAN_INTERVAL_MS = 15000;
+const PROC_SCAN_INTERVAL_MS = 30000;
 const LOG_MAX_BYTES = 512 * 1024;
 const LOG_KEEP_BYTES = 256 * 1024;
 const DUPLICATE_DAEMON_EXIT_CODE = 42;
 const STATS_CACHE_TTL_MS = 60_000;
 const LIVE_CACHE_TTL_MS = 2_000;
+const QUOTA_CACHE_TTL_MS = 5_000;
 
 function logDaemon(level, msg) {
   try {
@@ -143,6 +146,7 @@ function cdpEvaluateNativeWs(wsUrl, expression, timeoutMs = 4500) {
       } catch {}
     });
     ws.addEventListener('error', () => done(new Error('CDP WebSocket error')));
+    ws.addEventListener('close', () => done(new Error('CDP WebSocket closed')));
   });
 }
 
@@ -273,6 +277,280 @@ function getCachedLiveJson(cid, bypass = false) {
   return { json, cached: false };
 }
 
+
+let quotaCache = { ts: 0, json: '' };
+let quotaInFlight = null;
+
+function isLocalPidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try { process.kill(n, 0); return true; } catch (e) { return e && e.code === 'EPERM'; }
+}
+
+function formatResetCountdownZh(resetTime) {
+  if (!resetTime) return '';
+  let targetMs = 0;
+  if (typeof resetTime === 'string') {
+    targetMs = Date.parse(resetTime);
+  } else if (typeof resetTime === 'number') {
+    targetMs = resetTime > 1e12 ? resetTime : resetTime * 1000;
+  } else if (typeof resetTime === 'object' && resetTime.seconds != null) {
+    targetMs = Number(resetTime.seconds) * 1000;
+  }
+  if (!Number.isFinite(targetMs) || targetMs <= 0) return '';
+  const diffMin = Math.max(0, Math.round((targetMs - Date.now()) / 60000));
+  if (diffMin <= 0) return '即将重置';
+  const days = Math.floor(diffMin / 1440);
+  const hours = Math.floor((diffMin % 1440) / 60);
+  const mins = diffMin % 60;
+  if (days > 0) return hours > 0 ? `${days} 天 ${hours} 小时后重置` : `${days} 天后重置`;
+  if (hours > 0) return mins > 0 ? `${hours} 小时 ${mins} 分钟后重置` : `${hours} 小时后重置`;
+  return `${mins} 分钟后重置`;
+}
+
+function parseQuotaSummaryPayload(data) {
+  const root = data?.response || data?.quotaSummary || data;
+  const rawGroups = Array.isArray(root?.groups) ? root.groups : [];
+  if (rawGroups.length > 0) {
+    const quotas = [];
+    for (const g of rawGroups) {
+      const rawTitle = String(g?.displayName || g?.title || g?.id || '').trim();
+      const title = /gemini/i.test(rawTitle)
+        ? 'Gemini 模型'
+        : (/claude|gpt|3p|third/i.test(rawTitle) ? 'Claude 与 GPT 模型' : (rawTitle || '模型额度'));
+      const rawBuckets = Array.isArray(g?.buckets) ? g.buckets : [];
+      const items = [];
+      for (const b of rawBuckets) {
+        const key = `${b?.bucketId || ''} ${b?.window || ''} ${b?.displayName || ''}`;
+        const label = /week/i.test(key)
+          ? '每周限额'
+          : (/5\s*h|five/i.test(key) ? '5 小时限额' : String(b?.displayName || b?.window || '限额'));
+        let pct = null;
+        if (b?.remainingFraction != null && Number.isFinite(Number(b.remainingFraction))) {
+          pct = Math.max(0, Math.min(100, Math.round(Number(b.remainingFraction) * 100)));
+        } else if (b?.remainingPercentage != null && Number.isFinite(Number(b.remainingPercentage))) {
+          pct = Math.max(0, Math.min(100, Math.round(Number(b.remainingPercentage))));
+        }
+        if (pct == null) continue;
+        const resetText = pct < 100 ? formatResetCountdownZh(b?.resetTime) : '';
+        items.push({ label, pct, resetText });
+      }
+      // 保持 每周限额 在前、5 小时限额 在后，与官方弹窗顺序一致
+      items.sort((a, b) => (a.label.includes('每周') ? 0 : 1) - (b.label.includes('每周') ? 0 : 1));
+      if (items.length > 0) quotas.push({ title, items });
+    }
+    if (quotas.length > 0) return quotas;
+  }
+  // 兜底解析 GetUserStatus 中的模型配置余量（仅 5h 窗口）
+  const configs = data?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
+  if (Array.isArray(configs) && configs.length > 0) {
+    let gemMin = null;
+    let gemReset = '';
+    let tpMin = null;
+    let tpReset = '';
+    for (const c of configs) {
+      const qi = c?.quotaInfo;
+      if (!qi || qi.remainingFraction == null) continue;
+      const pct = Math.max(0, Math.min(100, Math.round(Number(qi.remainingFraction) * 100)));
+      const name = String(c?.label || c?.modelOrAlias?.model || '');
+      if (/gemini/i.test(name)) {
+        if (gemMin === null || pct < gemMin) { gemMin = pct; gemReset = qi.resetTime || ''; }
+      } else if (/claude|gpt/i.test(name)) {
+        if (tpMin === null || pct < tpMin) { tpMin = pct; tpReset = qi.resetTime || ''; }
+      }
+    }
+    const quotas = [];
+    if (gemMin !== null) {
+      quotas.push({ title: 'Gemini 模型', items: [{ label: '5 小时限额', pct: gemMin, resetText: gemMin < 100 ? formatResetCountdownZh(gemReset) : '' }] });
+    }
+    if (tpMin !== null) {
+      quotas.push({ title: 'Claude 与 GPT 模型', items: [{ label: '5 小时限额', pct: tpMin, resetText: tpMin < 100 ? formatResetCountdownZh(tpReset) : '' }] });
+    }
+    if (quotas.length > 0) return quotas;
+  }
+  return null;
+}
+
+function discoverQuotaEndpointsFromFiles() {
+  const home = os.homedir();
+  const dirs = [
+    path.join(home, '.gemini', 'antigravity', 'daemon'),
+    path.join(home, '.gemini', 'antigravity-cli', 'daemon'),
+  ];
+  const entries = [];
+  for (const dir of dirs) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith('.json')) continue;
+        const full = path.join(dir, name);
+        try {
+          const st = fs.statSync(full);
+          const obj = JSON.parse(fs.readFileSync(full, 'utf8'));
+          if (!obj || typeof obj !== 'object') continue;
+          const pid = Number(obj.pid || obj.processId || 0);
+          if (pid > 0 && !isLocalPidAlive(pid)) continue;
+          const csrfToken = String(obj.csrfToken || obj.csrf_token || obj.token || '').trim();
+          const httpPorts = [obj.httpPort, obj.http_port, obj.extensionServerPort, obj.extension_server_port, obj.port]
+            .map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0 && v < 65536);
+          const httpsPorts = [obj.httpsPort, obj.https_port, obj.connectPort, obj.connect_port]
+            .map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0 && v < 65536);
+          if (httpPorts.length === 0 && httpsPorts.length === 0) continue;
+          entries.push({ mtimeMs: st.mtimeMs || 0, csrfToken, httpPorts: [...new Set(httpPorts)], httpsPorts: [...new Set(httpsPorts)] });
+        } catch {}
+      }
+    } catch {}
+  }
+  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return entries;
+}
+
+function discoverQuotaEndpointsViaPs() {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') { resolve([]); return; }
+    const ps = [
+      '$procs = Get-CimInstance Win32_Process | Where-Object { $_.Name -match "language_server|agy" -and $_.CommandLine -match "csrf_token|extension_server_port" }',
+      '$out = @()',
+      'foreach ($p in $procs) {',
+      '  $tok = if ($p.CommandLine -match "--csrf_token[=\\s]+([^\\s\\x22\\x27]+)") { $matches[1] } else { "" }',
+      '  $ports = @(Get-NetTCPConnection -OwningProcess $p.ProcessId -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LocalPort -Unique)',
+      '  if ($ports.Count -gt 0) { $out += [pscustomobject]@{ csrfToken = $tok; ports = $ports } }',
+      '}',
+      '$out | ConvertTo-Json -Compress -Depth 3',
+    ].join('; ');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 3000, windowsHide: true }, (err, stdout) => {
+      if (err || !stdout || !stdout.trim()) { resolve([]); return; }
+      try {
+        const parsed = JSON.parse(stdout.trim());
+        const arr = Array.isArray(parsed) ? parsed : [parsed];
+        resolve(arr.map((x) => {
+          const ports = (Array.isArray(x?.ports) ? x.ports : [x?.ports]).map(Number).filter((v) => v > 0 && v < 65536);
+          return { mtimeMs: Date.now(), csrfToken: String(x?.csrfToken || ''), httpPorts: ports, httpsPorts: ports };
+        }).filter((x) => x.httpPorts.length > 0));
+      } catch { resolve([]); }
+    });
+  });
+}
+
+function postLocalConnectRpc(scheme, port, rpcPath, csrfToken, bodyObj) {
+  return new Promise((resolve) => {
+    const payload = JSON.stringify(bodyObj || {});
+    const headers = {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(payload),
+      'Connect-Protocol-Version': '1',
+    };
+    if (csrfToken) headers['X-Codeium-Csrf-Token'] = csrfToken;
+    const mod = scheme === 'https' ? https : http;
+    const opts = {
+      hostname: '127.0.0.1',
+      port,
+      path: rpcPath,
+      method: 'POST',
+      headers,
+      timeout: 2200,
+      ...(scheme === 'https' ? { rejectUnauthorized: false } : {}),
+    };
+    const req = mod.request(opts, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        resolve(null);
+        return;
+      }
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        data += chunk;
+        if (data.length > 512 * 1024) { try { req.destroy(); } catch {} }
+      });
+      res.on('end', () => {
+        try { resolve(JSON.parse(data)); } catch { resolve(null); }
+      });
+    });
+    req.on('timeout', () => { try { req.destroy(); } catch {} resolve(null); });
+    req.on('error', () => resolve(null));
+    req.write(payload);
+    req.end();
+  });
+}
+
+let lastGoodQuotaEp = null;
+let lastQuotaPsScanAt = 0;
+const QUOTA_PS_COOLDOWN_MS = 20_000;
+
+async function fetchLocalAntigravityQuota() {
+  const rpcSummary = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
+  const rpcStatus = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
+  const statusBody = { metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'zh-CN' } };
+
+  // 快速路径：优先直连上次命中的有效端点（单次本地回环请求，零磁盘扫描、零死端口试探）
+  if (lastGoodQuotaEp) {
+    const { scheme, port, rpcPath, csrfToken, body, source } = lastGoodQuotaEp;
+    const resp = await postLocalConnectRpc(scheme, port, rpcPath, csrfToken, body);
+    if (resp) {
+      const quotas = parseQuotaSummaryPayload(resp);
+      if (quotas && quotas.length > 0) {
+        return { ok: true, source, ts: Date.now(), quotas };
+      }
+    }
+    lastGoodQuotaEp = null;
+  }
+
+  let endpoints = discoverQuotaEndpointsFromFiles();
+  if (endpoints.length === 0) {
+    const now = Date.now();
+    if (now - lastQuotaPsScanAt >= QUOTA_PS_COOLDOWN_MS) {
+      lastQuotaPsScanAt = now;
+      endpoints = await discoverQuotaEndpointsViaPs();
+    }
+  }
+
+  for (const ep of endpoints) {
+    const attempts = [];
+    for (const p of ep.httpPorts) attempts.push(['http', p]);
+    for (const p of ep.httpsPorts) attempts.push(['https', p]);
+    for (const [scheme, port] of attempts) {
+      const resp = await postLocalConnectRpc(scheme, port, rpcSummary, ep.csrfToken, {});
+      if (resp) {
+        const quotas = parseQuotaSummaryPayload(resp);
+        if (quotas && quotas.length > 0) {
+          lastGoodQuotaEp = { scheme, port, rpcPath: rpcSummary, csrfToken: ep.csrfToken, body: {}, source: 'local-rpc' };
+          return { ok: true, source: 'local-rpc', ts: Date.now(), quotas };
+        }
+      }
+    }
+    for (const [scheme, port] of attempts) {
+      const resp = await postLocalConnectRpc(scheme, port, rpcStatus, ep.csrfToken, statusBody);
+      if (resp) {
+        const quotas = parseQuotaSummaryPayload(resp);
+        if (quotas && quotas.length > 0) {
+          lastGoodQuotaEp = { scheme, port, rpcPath: rpcStatus, csrfToken: ep.csrfToken, body: statusBody, source: 'local-rpc-status' };
+          return { ok: true, source: 'local-rpc-status', ts: Date.now(), quotas };
+        }
+      }
+    }
+  }
+  return { ok: false, source: 'none', ts: Date.now(), quotas: [] };
+}
+
+async function getCachedQuotaJson(bypass = false) {
+  const now = Date.now();
+  if (!bypass && quotaCache.json && (now - quotaCache.ts) < QUOTA_CACHE_TTL_MS) {
+    return { json: quotaCache.json, cached: true };
+  }
+  if (!quotaInFlight) {
+    quotaInFlight = fetchLocalAntigravityQuota()
+      .then((res) => {
+        const json = JSON.stringify(res);
+        if (res.ok) quotaCache = { ts: Date.now(), json };
+        return json;
+      })
+      .finally(() => { quotaInFlight = null; });
+  }
+  const json = await quotaInFlight;
+  return { json, cached: false };
+}
+
 function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
   return new Promise((resolve) => {
     const srv = http.createServer((req, res) => {
@@ -297,6 +575,19 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
           res.setHeader('X-ATK-Cache', cached ? 'HIT' : 'MISS');
           res.writeHead(200);
           res.end(json);
+          return;
+        }
+        if (u.pathname === '/atk-quota') {
+          getCachedQuotaJson(nocache).then(({ json, cached }) => {
+            if (res.writableEnded || res.destroyed) return;
+            res.setHeader('X-ATK-Cache', cached ? 'HIT' : 'MISS');
+            res.writeHead(200);
+            res.end(json);
+          }).catch((e) => {
+            if (res.writableEnded || res.destroyed) return;
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: String(e?.message || e), quotas: [] }));
+          });
           return;
         }
         if (u.pathname === '/atk-prefs') {
@@ -527,6 +818,7 @@ function loadPayload() {
     themes,
     statsUrl: `http://127.0.0.1:${basePort}/atk-stats`,
     liveUrl: `http://127.0.0.1:${basePort}/atk-live`,
+    quotaUrl: `http://127.0.0.1:${basePort}/atk-quota`,
     prefsUrl: `http://127.0.0.1:${basePort}/atk-prefs`,
   };
   const bundleJson = JSON.stringify(bundle);
@@ -559,12 +851,6 @@ const REMOVE_EXPR = `(() => {
 let knownWorkingPorts = new Set();
 
 async function discoverActiveTargets(extraPorts, forceProcScan = false, scanAllPorts = true) {
-  const procPorts = await discoverRunningAntigravityPorts(forceProcScan);
-  const fullPorts = [...new Set([...extraPorts, ...procPorts, ...DEFAULT_PORTS])];
-  const probePorts = (!scanAllPorts && knownWorkingPorts.size > 0)
-    ? [...new Set([...extraPorts, ...knownWorkingPorts])]
-    : fullPorts;
-
   const probe = async (ports) => {
     const lists = await Promise.all(
       ports.map(async (port) => {
@@ -586,10 +872,34 @@ async function discoverActiveTargets(extraPorts, forceProcScan = false, scanAllP
     return { out, hitPorts };
   };
 
-  let { out, hitPorts } = await probe(probePorts);
-  if (out.length === 0 && probePorts.length < fullPorts.length) {
-    ({ out, hitPorts } = await probe(fullPorts));
+  // 优先直接探测已知活跃端口或默认端口，避免在 9222 正常连接时反复拉起 PowerShell WMI 进程
+  const fastPorts = (!scanAllPorts && knownWorkingPorts.size > 0)
+    ? [...new Set([...extraPorts, ...knownWorkingPorts])]
+    : [...new Set([...extraPorts, ...knownWorkingPorts, ...cachedProcPorts, ...DEFAULT_PORTS])];
+
+  let { out, hitPorts } = await probe(fastPorts);
+
+  if (out.length === 0) {
+    const defaultPorts = [...new Set([...extraPorts, ...cachedProcPorts, ...DEFAULT_PORTS])];
+    if (defaultPorts.length > fastPorts.length) {
+      ({ out, hitPorts } = await probe(defaultPorts));
+    }
   }
+
+  // 仅在显式强制扫描或常规端口全未命中时才回退到 PowerShell 进程命令行扫描
+  if (forceProcScan || out.length === 0) {
+    const procPorts = await discoverRunningAntigravityPorts(forceProcScan);
+    const extraDiscovered = procPorts.filter((p) => !fastPorts.includes(p));
+    if (extraDiscovered.length > 0 || (out.length === 0 && procPorts.length > 0)) {
+      const merged = [...new Set([...extraPorts, ...procPorts, ...DEFAULT_PORTS])];
+      const res = await probe(merged);
+      if (res.out.length > 0) {
+        out = res.out;
+        hitPorts = res.hitPorts;
+      }
+    }
+  }
+
   if (hitPorts.size > 0) knownWorkingPorts = hitPorts;
   return out;
 }
@@ -721,12 +1031,13 @@ async function runDaemon(extraPorts) {
       }
       const hits = await discoverActiveTargets(extraPorts, false, heartbeatTick === 0);
       const aliveIds = new Set();
-      heartbeatTick = (heartbeatTick + 1) % 5;
+      heartbeatTick = (heartbeatTick + 1) % 10;
       const expectedLiveUrl = `http://127.0.0.1:${statsServerPort || 18765}/atk-live`;
+      const expectedQuotaUrl = `http://127.0.0.1:${statsServerPort || 18765}/atk-quota`;
       for (const { target } of hits) {
         const tid = target.id || target.webSocketDebuggerUrl;
         aliveIds.add(tid);
-        // 已注入且 hash 一致的窗口每 5 轮（~17.5s）做一次 CDP 探活，减少 80% 主线程 WebSocket 打断
+        // 已注入且 hash 一致的窗口每 10 轮（~35s）做一次 CDP 探活，大幅减少主线程 WebSocket 建连打断
         if (injectedMap.get(tid) === cachedPayload.hash && heartbeatTick !== 0) {
           continue;
         }
@@ -734,12 +1045,12 @@ async function runDaemon(extraPorts) {
         try {
           pageState = await cdpEvaluate(
             target.webSocketDebuggerUrl,
-            `(() => ({ hash: window.__ATK_HASH__ || '', hasStyle: Boolean(document.getElementById('atk-base-style')), liveUrl: (window.__ATK_BUNDLE__ && window.__ATK_BUNDLE__.liveUrl) || '' }))()`
+            `(() => ({ hash: window.__ATK_HASH__ || '', hasStyle: Boolean(document.getElementById('atk-base-style')), liveUrl: (window.__ATK_BUNDLE__ && window.__ATK_BUNDLE__.liveUrl) || '', quotaUrl: (window.__ATK_BUNDLE__ && window.__ATK_BUNDLE__.quotaUrl) || '' }))()`
           );
         } catch {
           pageState = null;
         }
-        if (pageState && pageState.hash === cachedPayload.hash && pageState.hasStyle && pageState.liveUrl === expectedLiveUrl) {
+        if (pageState && pageState.hash === cachedPayload.hash && pageState.hasStyle && pageState.liveUrl === expectedLiveUrl && pageState.quotaUrl === expectedQuotaUrl) {
           injectedMap.set(tid, cachedPayload.hash);
           continue;
         }

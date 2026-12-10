@@ -205,6 +205,8 @@ html[data-atk-mode][data-atk-composer-decor="1"] [data-atk-composer-card-host="1
   z-index: 1;
   overflow: visible;
   contain: layout style;
+  opacity: 0.84;
+  transition: opacity 0.28s ease;
 }
 .atk-composer-top-art svg,
 .atk-composer-top-art canvas {
@@ -221,6 +223,12 @@ html[data-atk-mode][data-atk-composer-decor="1"] [data-atk-composer-card-host="1
   pointer-events: none;
   z-index: 0;
   contain: layout style;
+  opacity: 0.84;
+  transition: opacity 0.28s ease;
+}
+html[data-atk-composer-focused="1"] .atk-composer-top-art,
+html[data-atk-composer-focused="1"] .atk-composer-corner-art {
+  opacity: 1;
 }
 .atk-composer-corner-art svg,
 .atk-composer-corner-art canvas {
@@ -235,9 +243,6 @@ html[data-atk-sidebar-eq="0"] .atk-running-icon { display: none !important; }
 html[data-atk-live-pill="0"] .atk-live-pill { display: none !important; }
 html[data-atk-merge-ctx-ring="1"] [data-atk-official-ctx-ring="1"] { display: none !important; }
 html[data-atk-merge-ctx-ring="0"] .atk-dock-ctx-group { display: none !important; }
-html[data-atk-quota-probing="1"] [data-radix-popper-content-wrapper],
-html[data-atk-quota-probing="1"] [data-slot="popover-content"] { opacity: 0 !important; pointer-events: none !important; animation: none !important; transition: none !important; }
-
 /* 当用户关闭「官方额度条与额度信息」时，隐藏 Antigravity 原生额度条/额度提示 */
 html[data-atk-official-quota="0"]:not(#__atk_s) :is(
   [data-testid*="quota" i],
@@ -281,6 +286,7 @@ html[data-atk-has-dock="1"] {
   position: fixed;
   left: 50%;
   bottom: 6px;
+  contain: layout style;
   transform: translateX(-50%);
   z-index: 45;
   display: flex;
@@ -557,6 +563,7 @@ body[data-has-three-layer-browser-hole="true"] .atk-live-card {
   position: fixed;
   left: 12px;
   bottom: 36px;
+  contain: layout style;
   z-index: 46;
   box-sizing: border-box;
   width: min(480px, calc(100vw - 24px));
@@ -1342,4 +1349,26 @@ html[data-atk-low-spec="1"] :is(
 }
 html[data-atk-low-spec="1"] :is(.atk-live-card, .atk-stats-modal, .surface-composer) {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12) !important;
+}
+
+/* ============================================================================
+ * 10. 精细微动效：上下文进度环缓动、运行态胶囊边框呼应、侧栏图标弹性与入场
+ * ============================================================================ */
+.atk-qc-disc circle[data-atk-ring-prog="1"] {
+  transition: stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.35s ease;
+}
+.atk-dock-bar {
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+html[data-atk-streaming="1"] .atk-dock-bar {
+  border-color: color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 42%, var(--atk-composer-border, rgba(128, 128, 128, 0.28)));
+}
+[data-atk-ws-icon] {
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
+}
+[data-atk-ws-icon="open"] {
+  transform: scale(1.06);
+}
+.atk-running-icon {
+  animation: atk-pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }

@@ -659,11 +659,14 @@ ${tokenLines}
 
   const tagOfficialContextRing = () => {
     const hasUntaggedPrimary = Boolean(document.querySelector('[data-testid="context-usage-indicator"]:not([data-atk-official-ctx-ring="1"])'));
-    let btn = hasUntaggedPrimary ? null : document.querySelector('button[data-atk-official-ctx-ring="1"]');
-    if (!btn || !btn.isConnected) btn = findOfficialContextRingBtn();
-    document.querySelectorAll('[data-atk-official-ctx-ring="1"]').forEach((el) => {
-      if (el !== btn) el.removeAttribute('data-atk-official-ctx-ring');
-    });
+    let btn = hasUntaggedPrimary ? null : document.querySelector('[data-atk-official-ctx-ring="1"]');
+    const reusedTagged = Boolean(btn && btn.isConnected);
+    if (!reusedTagged) btn = findOfficialContextRingBtn();
+    if (!reusedTagged) {
+      document.querySelectorAll('[data-atk-official-ctx-ring="1"]').forEach((el) => {
+        if (el !== btn) el.removeAttribute('data-atk-official-ctx-ring');
+      });
+    }
     if (btn) {
       btn.setAttribute('data-atk-official-ctx-ring', '1');
       // 被动同步官方圆环 aria-label 里的精确百分比（零弹窗、零闪烁，保持与官方口径 100% 一致）
@@ -756,184 +759,73 @@ ${tokenLines}
     return { context, quotas: cleanQuotas };
   };
 
-  const scanVisibleOfficialPopovers = () => {
-    const pops = document.querySelectorAll(
-      '[data-radix-popper-content-wrapper], [data-slot="popover-content"], [role="dialog"], [role="tooltip"], [data-testid*="quota" i], [data-testid*="usage" i]'
-    );
-    for (let i = 0; i < pops.length; i += 1) {
-      const p = pops[i];
-      if (p.hasAttribute('data-atk-owned') || p.closest?.('[data-atk-owned="1"]')) continue;
+  const OFFICIAL_POP_SEL = '[data-atk-probed-pop="1"], [data-radix-popper-content-wrapper], [data-slot="popover-content"], [data-slot="hover-card-content"], [data-slot="tooltip-content"], [data-floating-ui-portal], [role="dialog"], [role="tooltip"], [data-testid*="quota" i], [data-testid*="usage" i]';
+
+  const scanVisibleOfficialPopovers = (extraNodes = null) => {
+    const seen = new Set();
+    const tryNode = (p) => {
+      if (!p || p.nodeType !== 1 || seen.has(p)) return null;
+      seen.add(p);
+      if (p.hasAttribute('data-atk-owned') || p.closest?.('[data-atk-owned="1"]')) return null;
       const parsed = parseOfficialQuotaFromText(p.innerText || p.textContent || '');
       if (parsed) {
         saveOfficialQuota(parsed);
-        return true;
+        return p;
+      }
+      return null;
+    };
+    if (extraNodes) {
+      for (const n of extraNodes) {
+        const hit = tryNode(n);
+        if (hit) return hit;
       }
     }
-    return false;
+    const pops = document.querySelectorAll(OFFICIAL_POP_SEL);
+    for (let i = 0; i < pops.length; i += 1) {
+      const hit = tryNode(pops[i]);
+      if (hit) return hit;
+    }
+    return null;
   };
 
-  const triggerOfficialBtn = (btn) => {
-    try {
-      // 强制布局生效，避免 display:none -> inline-flex 同一帧点击被 Radix 忽略
-      void btn.offsetWidth;
-      btn.click();
-    } catch {}
-  };
-
-  // 静默同步官方额度与上下文细分（悬停即自动触发，给足官方异步刷新窗口，有变化提前收口，零闪屏）
-  const probeOfficialQuotaSilently = (opts = false) => {
-    if (disposed || quotaProbing || !IS_TOP_WINDOW) return Promise.resolve(false);
+  // 纯本地回环 RPC 静默同步官方 5 小时/每周额度（由 daemon 直连本机 language_server RetrieveUserQuotaSummary，彻底零点击、零弹窗、零闪烁）
+  const probeOfficialQuotaSilently = async (opts = false) => {
+    if (disposed || quotaProbing || !IS_TOP_WINDOW) return false;
     const force = opts === true || Boolean(opts && opts.force);
-    const maxAgeMs = (opts && typeof opts === 'object' && Number.isFinite(opts.maxAgeMs)) ? opts.maxAgeMs : 4000;
+    const maxAgeMs = (opts && typeof opts === 'object' && Number.isFinite(opts.maxAgeMs)) ? opts.maxAgeMs : 5000;
     const now = Date.now();
     const hasQuotas = Boolean(officialQuotaCache && Array.isArray(officialQuotaCache.quotas) && officialQuotaCache.quotas.length > 0);
-    // 先免费尝试被动读取当前已经打开的官方弹层/用量面板
+    // 先免费被动读取（仅当用户自己手动打开官方弹层时生效，绝不模拟点击）
     if (scanVisibleOfficialPopovers() && !force) {
       officialQuotaStale = false;
     }
     const quotaRefTs = officialQuotaCache?.quotaTs || (hasQuotas ? (officialQuotaCache?.ts || 0) : 0);
     const cacheAge = quotaRefTs ? (now - quotaRefTs) : Number.MAX_SAFE_INTEGER;
     if (!force && !officialQuotaStale && hasQuotas && cacheAge < maxAgeMs) {
-      return Promise.resolve(true);
+      return true;
     }
     if (!force && (now - lastAutoQuotaProbeAt) < 2500) {
-      return Promise.resolve(hasQuotas);
+      return hasQuotas;
     }
-    // 非强制自动探测时，若用户正打开着其他原生菜单/弹窗（如模型选择、权限下拉），直接跳过，绝不误隐或误关用户菜单
-    if (!force && document.querySelector('[role="dialog"]:not([data-atk-owned="1"]), [data-radix-popper-content-wrapper]:not([data-atk-owned="1"]), [data-slot="popover-content"]:not([data-atk-owned="1"])')) {
-      return Promise.resolve(hasQuotas);
-    }
-    const btn = tagOfficialContextRing();
-    if (!btn) return Promise.resolve(false);
+    if (!BUNDLE.quotaUrl) return hasQuotas;
     quotaProbing = true;
     lastAutoQuotaProbeAt = now;
-    const prevQuotaSig = JSON.stringify(officialQuotaCache?.quotas || []);
-    const wantFreshWait = force || officialQuotaStale || cacheAge >= maxAgeMs;
-    const html = document.documentElement;
-    const wasHiddenAttr = html?.getAttribute('data-atk-merge-ctx-ring');
-    return new Promise((resolve) => {
-      try {
-        if (html) {
-          html.setAttribute('data-atk-quota-probing', '1');
-          if (wasHiddenAttr === '1') {
-            btn.style.setProperty('display', 'inline-flex', 'important');
-            btn.style.setProperty('opacity', '0', 'important');
-            btn.style.setProperty('pointer-events', 'auto', 'important');
-          }
-        }
-        triggerOfficialBtn(btn);
-      } catch {}
-      let finished = false;
-      let anyHit = false;
-      const isPopClosing = (p) => {
-        if (!p || !p.isConnected) return true;
-        if (p.getAttribute('data-state') === 'closed') return true;
-        const inner = p.querySelector?.('[data-state]');
-        if (inner && inner.getAttribute('data-state') === 'closed') return true;
-        return false;
-      };
-      const findOwnQuotaPopover = (includeClosing = false) => {
-        const ctrlId = btn.getAttribute('aria-controls');
-        if (ctrlId) {
-          const controlled = document.getElementById(ctrlId);
-          if (controlled && controlled.isConnected && (includeClosing || !isPopClosing(controlled))) return controlled;
-        }
-        const pops = document.querySelectorAll('[data-radix-popper-content-wrapper], [data-slot="popover-content"]');
-        for (let i = 0; i < pops.length; i += 1) {
-          const p = pops[i];
-          if (p.hasAttribute('data-atk-owned') || p.closest?.('[data-atk-owned="1"]')) continue;
-          if (!includeClosing && isPopClosing(p)) continue;
-          const t = p.innerText || p.textContent || '';
-          if (/上下文窗口|Context\s*Window|每周限额|5\s*小时限额|Weekly\s*limit|5[\s-]*hour\s*limit/i.test(t)) return p;
-        }
-        return null;
-      };
-      const isBtnExplicitOpen = () => (
-        btn.getAttribute('aria-expanded') === 'true'
-        || btn.getAttribute('data-state') === 'open'
-      );
-      const isBtnExplicitClosed = () => (
-        btn.getAttribute('aria-expanded') === 'false'
-        || btn.getAttribute('data-state') === 'closed'
-      );
-      const isBtnExpanded = () => {
-        if (isBtnExplicitOpen()) return true;
-        if (isBtnExplicitClosed()) return false;
-        return Boolean(findOwnQuotaPopover(false));
-      };
-      const finish = (ok) => {
-        if (finished) return;
-        finished = true;
-        if (ok) officialQuotaStale = false;
-        const closePopoverIdempotent = () => {
-          try {
-            btn.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerType: 'mouse' }));
-            btn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
-            // 双重幂等关闭：Escape + 外部 pointerdown（绝不会把正在退场或已关闭的弹层再次翻转点开）
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
-            if (document.body) {
-              document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true }));
-            }
-          } catch {}
-        };
-        if (isBtnExpanded() || findOwnQuotaPopover(false)) closePopoverIdempotent();
-        const finalizeCloak = (attempt = 0) => {
-          const stillExplicitOpen = isBtnExplicitOpen();
-          const stillInDom = Boolean(findOwnQuotaPopover(true));
-          if (attempt < 6 && (stillExplicitOpen || stillInDom)) {
-            if (stillExplicitOpen) {
-              try {
-                // 仅当按钮属性明确仍为 open 且第 1 次幂等关闭未生效时，单次 click 兜底（正在退场时绝不 click！）
-                if (attempt === 1) btn.click();
-                else closePopoverIdempotent();
-              } catch {}
-            }
-            setTimeout(() => finalizeCloak(attempt + 1), 45);
-            return;
-          }
-          try {
-            btn.style.removeProperty('display');
-            btn.style.removeProperty('opacity');
-            btn.style.removeProperty('pointer-events');
-            if (html) html.removeAttribute('data-atk-quota-probing');
-          } catch {}
-          quotaProbing = false;
-          resolve(ok);
-        };
-        setTimeout(() => finalizeCloak(0), 50);
-      };
-      // 4 段渐进等待（150ms / 420ms / 800ms / 1200ms）：
-      // 若数据较旧或强制刷新，只有检测到数值真实更新才在前 3 段提前收口，避免 120ms 一闪即关打断官方后端请求
-      const scheduleDelays = [150, 270, 380, 400];
-      const runStep = (idx) => {
-        if (disposed || finished) { finish(false); return; }
-        const ok = scanVisibleOfficialPopovers();
-        if (ok) anyHit = true;
-        const hasQ = Boolean(officialQuotaCache?.quotas?.length > 0);
-        const curSig = JSON.stringify(officialQuotaCache?.quotas || []);
-        const changed = hasQ && curSig !== prevQuotaSig;
-        if (idx === 0 && !ok && !isBtnExpanded()) {
-          try {
-            // 仅补发 pointerdown+pointerup（不叠加 click 避免二次翻转把刚打开的弹层立刻关掉）
-            btn.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, pointerType: 'mouse' }));
-            btn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
-            btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true }));
-            btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true }));
-          } catch {}
-        }
-        // 若补发点击后第 2 轮仍未打开任何官方弹层，提前终止避免白等 800ms
-        if (idx === 1 && !anyHit && !ok && !isBtnExpanded()) {
-          finish(false);
-          return;
-        }
-        if ((hasQ && changed) || (hasQ && !wantFreshWait) || idx >= scheduleDelays.length - 1) {
-          finish(Boolean(anyHit || ok));
-          return;
-        }
-        setTimeout(() => runStep(idx + 1), scheduleDelays[idx + 1]);
-      };
-      setTimeout(() => runStep(0), scheduleDelays[0]);
-    });
+    try {
+      const url = force ? `${BUNDLE.quotaUrl}?nocache=1` : BUNDLE.quotaUrl;
+      const r = await fetch(url, { cache: 'no-store' });
+      if (!r.ok) return hasQuotas;
+      const data = await r.json();
+      if (data && data.ok && Array.isArray(data.quotas) && data.quotas.length > 0) {
+        saveOfficialQuota({ context: null, quotas: data.quotas });
+        officialQuotaStale = false;
+        return true;
+      }
+      return hasQuotas;
+    } catch {
+      return hasQuotas;
+    } finally {
+      quotaProbing = false;
+    }
   };
 
   const getCurrentConversationId = () => {
@@ -1416,7 +1308,7 @@ ${tokenLines}
             updateLivePillText();
             if (!ok) {
               const sb = card.querySelector('[data-atk-sync-quota="1"]');
-              if (sb) sb.textContent = '未检测到官方入口 · 重试';
+              if (sb) sb.textContent = '本地额度接口未就绪 · 重试';
             }
           });
         };
@@ -1527,7 +1419,7 @@ ${tokenLines}
       const cfgQ = readSettings();
       if (IS_TOP_WINDOW && !isStreaming && !document.hidden && (cfgQ.capsuleQuotaInfo || cfgQ.mergeContextRing)) {
         const lastQTs = officialQuotaCache?.quotaTs || 0;
-        if (!quotaProbing && (Date.now() - lastQTs) >= 12000 && !document.querySelector('[role="dialog"], [data-radix-popper-content-wrapper]')) {
+        if (!quotaProbing && (Date.now() - lastQTs) >= 12000) {
           if (autoQuotaTimer) clearTimeout(autoQuotaTimer);
           autoQuotaTimer = setTimeout(() => {
             autoQuotaTimer = 0;
@@ -1662,20 +1554,22 @@ ${tokenLines}
     if (!liveTimerId) liveTimerId = setInterval(updateLivePillText, 4000);
     positionDockBar();
     if (!dockAlignTimer) {
-      let holidayTick = 0;
+      let alignTick = 0;
       dockAlignTimer = setInterval(() => {
         if (disposed || document.hidden) return;
         positionDockBar();
         syncComposerFocus();
-        syncModalOpenState();
-        holidayTick = (holidayTick + 1) % 6;
-        if (holidayTick === 0) syncOfficialHolidayState();
-        if (holidayTick % 2 === 0) tagOfficialContextRing();
-        if (holidayTick % 3 === 0) {
-          const _st = readState(); const _cfg = readSettings(); const _th = findThemeById(_st.themeId);
-          const _pol = !_th ? null : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
-          syncFeatureAttributes(_cfg);
-          syncComposerDecor(_th, _pol, _cfg);
+        if (document.documentElement?.getAttribute('data-atk-modal-open') === '1') syncModalOpenState();
+        alignTick = (alignTick + 1) % 20;
+        if (alignTick === 0 && readSettings().holidayAutoYield) syncOfficialHolidayState();
+        if (alignTick % 2 === 0) tagOfficialContextRing();
+        if (alignTick % 4 === 0) {
+          const _cfg = readSettings();
+          if (_cfg.composerDecor && cachedPrimaryComposer && !cachedPrimaryComposer.hasAttribute('data-atk-composer-host')) {
+            const _st = readState(); const _th = findThemeById(_st.themeId);
+            const _pol = !_th ? null : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
+            syncComposerDecor(_th, _pol, _cfg);
+          }
         }
         const cid = getCurrentConversationId();
         if (cid !== lastLiveCid) {
@@ -1729,11 +1623,11 @@ ${tokenLines}
       if (r.width >= vw * 0.45 && r.height >= vh * 0.35) return true;
     }
     if (!deep) return false;
-    // 3. 检查非本插件的显式节日 DOM 特效容器（排除正文气泡与代码区，防止误判）
-    const overlays = document.querySelectorAll('[class*="holiday" i], [class*="festival" i], [class*="festive" i], [class*="seasonal" i], [class*="confetti" i], [class*="firework" i], [class*="snowfall" i], [id*="holiday" i], [id*="festival" i], [id*="seasonal" i], [data-testid*="holiday" i], [data-testid*="festival" i], [data-testid*="seasonal" i]');
+    // 3. 仅检查 body 顶层直接子节点中的显式节日遮罩（避免全文档 13 条件通配扫描拖慢长对话）
+    const overlays = document.body.children;
     for (let i = 0; i < overlays.length; i += 1) {
       const el = overlays[i];
-      if (el.hasAttribute('data-atk-owned') || el.closest?.('[data-atk-owned="1"], [data-testid="agent-message-bubble"], .prose, [data-markdown-root], pre, code')) continue;
+      if (!el || el.nodeType !== 1 || el.hasAttribute('data-atk-owned')) continue;
       const ident = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''} ${el.getAttribute('data-testid') || ''}`;
       if (!HOLIDAY_TOKEN_RE.test(ident)) continue;
       let cs = null;
@@ -1851,26 +1745,37 @@ ${tokenLines}
     const wantRun = active && settings && settings.sidebarEq;
 
     const sbRoot = document.querySelector('.bg-sidebar, aside, nav') || document;
-    sbRoot.querySelectorAll('button[data-testid="project-header"]').forEach((hdr) => {
-      const iconWrap = hdr.querySelector('[data-testid="project-header-icon"], [data-project-icon="folder"]');
-      if (!iconWrap) return;
-      if (!wantWs) {
-        iconWrap.removeAttribute('data-atk-ws-icon');
-        return;
-      }
-      const expanded = hdr.getAttribute('aria-expanded') === 'true' || hdr.getAttribute('data-state') === 'open';
-      const nextState = expanded ? 'open' : 'closed';
-      if (iconWrap.getAttribute('data-atk-ws-icon') !== nextState) {
-        iconWrap.setAttribute('data-atk-ws-icon', nextState);
-      }
-    });
+    if (wantWs || sbRoot.querySelector('[data-atk-ws-icon]')) {
+      sbRoot.querySelectorAll('button[data-testid="project-header"]').forEach((hdr) => {
+        const iconWrap = hdr.querySelector('[data-testid="project-header-icon"], [data-project-icon="folder"]');
+        if (!iconWrap) return;
+        if (!wantWs) {
+          iconWrap.removeAttribute('data-atk-ws-icon');
+          return;
+        }
+        const expanded = hdr.getAttribute('aria-expanded') === 'true' || hdr.getAttribute('data-state') === 'open';
+        const nextState = expanded ? 'open' : 'closed';
+        if (iconWrap.getAttribute('data-atk-ws-icon') !== nextState) {
+          iconWrap.setAttribute('data-atk-ws-icon', nextState);
+        }
+      });
+    }
 
     const runningRows = new Set();
     if (wantRun) {
-      document.querySelectorAll('[data-testid="status-loading-spinner"]').forEach((sp) => {
-        const row = sp.closest('.agy-sidebar-row, [data-testid="conversation-row-sidebar"], [data-testid="subagent-node"], [data-side-panel-strip] [data-tab-id]');
-        if (row) runningRows.add(row);
-      });
+      const collectSpinners = (root) => {
+        if (!root) return;
+        root.querySelectorAll('[data-testid="status-loading-spinner"]').forEach((sp) => {
+          const row = sp.closest('.agy-sidebar-row, [data-testid="conversation-row-sidebar"], [data-testid="subagent-node"], [data-side-panel-strip] [data-tab-id]');
+          if (row) runningRows.add(row);
+        });
+      };
+      // 仅扫描侧边栏与侧栏标签条，避免在长对话时全文档遍历数千聊天节点
+      collectSpinners(sbRoot);
+      if (sbRoot !== document) {
+        const strip = document.querySelector('[data-side-panel-strip]');
+        if (strip && !sbRoot.contains(strip)) collectSpinners(strip);
+      }
     }
     document.querySelectorAll('[data-atk-now-playing="1"]').forEach((row) => {
       if (!runningRows.has(row)) {
@@ -2062,7 +1967,201 @@ ${tokenLines}
     cdDrawFrostFern(ctx, x2, y2, ang + (depth % 2 ? 0.06 : -0.06), len * 0.54, depth - 1, maxDepth);
   };
 
+  // 发丝级淡蓝微裂纹（穿插交叠在冬日冰晶霜蕨枝杈之间）
+  const cdDrawIceCrack = (ctx, pts, d, alphaScale = 1) => {
+    if (!pts || pts.length < 2) return;
+    const n = pts.length - 1;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < n; i += 1) {
+      const x0 = pts[i][0];
+      const y0 = pts[i][1];
+      const x1 = pts[i + 1][0];
+      const y1 = pts[i + 1][1];
+      const fade = (1 - (i / n) * 0.72) * alphaScale;
+      ctx.strokeStyle = d
+        ? `rgba(147, 210, 255, ${(0.34 * fade).toFixed(3)})`
+        : `rgba(82, 148, 232, ${(0.28 * fade).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.32, 0.56 - i * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
   // 固定像素角落区域正圆微粒（对话框内部右上角 115px + 左下角 55px，浓度由外向内自然递减）
+  // 秋日浅淡枯树枝与迷你沙棘果簇（低饱和微透明，不突兀）
+  const cdDrawMapleTwig = (ctx, x, y, ang, len, depth, d, berryCols) => {
+    if (depth <= 0 || len < 3.5) return;
+    const x2 = x + Math.cos(ang) * len;
+    const y2 = y + Math.sin(ang) * len;
+    ctx.save();
+    ctx.strokeStyle = d ? 'rgba(214,178,148,0.28)' : 'rgba(146,105,76,0.24)';
+    ctx.lineWidth = 0.42 + depth * 0.14;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo((x + x2) / 2 + Math.sin(ang) * 2.0, (y + y2) / 2 - Math.cos(ang) * 2.0, x2, y2);
+    ctx.stroke();
+    if (depth <= 2) {
+      const berries = depth === 2 ? [[0, 0], [2.4, -1.6]] : [[0, 0]];
+      berries.forEach(([bx, by], idx) => {
+        ctx.fillStyle = berryCols[(depth + idx) % berryCols.length];
+        ctx.globalAlpha = d ? 0.42 : 0.48;
+        ctx.beginPath();
+        ctx.arc(x2 + bx, y2 + by, depth === 2 ? 1.55 : 1.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,250,240,0.55)';
+        ctx.beginPath();
+        ctx.arc(x2 + bx - 0.4, y2 + by - 0.4, 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    ctx.restore();
+    cdDrawMapleTwig(ctx, x2, y2, ang - 0.50, len * 0.64, depth - 1, d, berryCols);
+    cdDrawMapleTwig(ctx, x2, y2, ang + 0.46, len * 0.58, depth - 1, d, berryCols);
+  };
+
+  const cdDrawWillowLeaf = (ctx, x, y, ang, len, wid, d, alpha = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.globalAlpha *= alpha;
+    // 细长尖瓣柳叶（嫩青浅绿半透填充 + 柔和叶脉）
+    const g = ctx.createLinearGradient(0, 0, len, 0);
+    if (d) {
+      g.addColorStop(0, 'rgba(52,211,153,0.46)');
+      g.addColorStop(0.55, 'rgba(110,231,183,0.34)');
+      g.addColorStop(1, 'rgba(167,243,208,0.22)');
+    } else {
+      g.addColorStop(0, 'rgba(16,185,129,0.44)');
+      g.addColorStop(0.55, 'rgba(52,211,153,0.30)');
+      g.addColorStop(1, 'rgba(110,231,183,0.18)');
+    }
+    ctx.fillStyle = g;
+    ctx.strokeStyle = d ? 'rgba(110,231,183,0.52)' : 'rgba(13,148,136,0.42)';
+    ctx.lineWidth = 0.48;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(len * 0.28, -wid, len * 0.74, -wid * 0.65, len, 0);
+    ctx.bezierCurveTo(len * 0.74, wid * 0.65, len * 0.28, wid, 0, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 细叶中脉
+    ctx.strokeStyle = d ? 'rgba(167,243,208,0.42)' : 'rgba(15,118,110,0.30)';
+    ctx.lineWidth = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(0.8, 0);
+    ctx.lineTo(len * 0.82, 0);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const cdDrawWillowBranch = (ctx, x0, y0, cx, cy, x1, y1, leafCount, leafLen, d, seed = 101) => {
+    // 随风轻拂、疏密错落的自然垂柳枝（打破对称，角度/长短/间距带随机扰动）
+    const rng = cdMkRng(seed);
+    ctx.save();
+    ctx.strokeStyle = d ? 'rgba(110,231,183,0.42)' : 'rgba(15,118,110,0.36)';
+    ctx.lineWidth = 0.65 + rng() * 0.25;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.stroke();
+
+    let side = rng() > 0.5 ? 1 : -1;
+    for (let i = 0; i < leafCount; i += 1) {
+      const baseT = (i + 0.45) / (leafCount + 0.35);
+      const t = Math.max(0.08, Math.min(0.95, baseT + (rng() - 0.5) * 0.14));
+      const mt = 1 - t;
+      const px = mt * mt * x0 + 2 * mt * t * cx + t * t * x1;
+      const py = mt * mt * y0 + 2 * mt * t * cy + t * t * y1;
+      const tx = 2 * mt * (cx - x0) + 2 * t * (x1 - cx);
+      const ty = 2 * mt * (cy - y0) + 2 * t * (y1 - cy);
+      const tang = Math.atan2(ty, tx);
+      // 偶尔同侧连生两片或跳过，打破机械左右交替
+      if (rng() > 0.24) side = -side;
+      const spread = 0.20 + rng() * 0.62;
+      const windBias = (rng() - 0.35) * 0.28;
+      const ll = leafLen * (0.62 + rng() * 0.68);
+      const lw = ll * (0.17 + rng() * 0.10);
+      cdDrawWillowLeaf(ctx, px, py, tang + side * spread + windBias, ll, lw, d, 0.72 + rng() * 0.26);
+      // 约 25% 概率在同一节点多生一片歪斜小嫩叶，更有自然杂乱感
+      if (rng() < 0.26) {
+        const ll2 = leafLen * (0.48 + rng() * 0.40);
+        cdDrawWillowLeaf(ctx, px, py, tang - side * (0.28 + rng() * 0.55), ll2, ll2 * 0.21, d, 0.62 + rng() * 0.24);
+      }
+    }
+    const endAng = Math.atan2(y1 - cy, x1 - cx) + (rng() - 0.5) * 0.35;
+    cdDrawWillowLeaf(ctx, x1, y1, endAng, leafLen * (0.68 + rng() * 0.35), leafLen * 0.18, d, 0.76);
+    ctx.restore();
+  };
+
+  const cdDrawMusicCorner = (ctx, W, H, d) => {
+    // 飘逸浅淡五线谱丝带 + 错落跳动小音符（右上角为主、左下角轻呼应）
+    const rng = cdMkRng(119);
+    const staffCol = d ? 'rgba(252,165,165,0.28)' : 'rgba(225,29,72,0.22)';
+    const drawRibbonStaff = (x0, y0, cx1, cy1, x1, y1, gap) => {
+      ctx.save();
+      ctx.strokeStyle = staffCol;
+      ctx.lineWidth = 0.55;
+      for (let i = -2; i <= 2; i += 1) {
+        const dy = i * gap;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0 + dy);
+        ctx.quadraticCurveTo(cx1, cy1 + dy * 1.15, x1, y1 + dy * 0.85);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+    const drawMiniNote = (nx, ny, sc, rot, dbl, gold) => {
+      ctx.save();
+      ctx.translate(nx, ny);
+      ctx.rotate(rot);
+      ctx.scale(sc, sc);
+      const col = gold
+        ? (d ? 'rgba(253,224,138,0.62)' : 'rgba(217,119,6,0.52)')
+        : (d ? 'rgba(252,165,165,0.62)' : 'rgba(225,29,72,0.50)');
+      ctx.fillStyle = col;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 0.95;
+      ctx.lineCap = 'round';
+      if (!dbl) {
+        ctx.beginPath(); ctx.ellipse(-1.4, 2.0, 2.2, 1.5, -0.35, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0.6, 1.5); ctx.lineTo(0.6, -5.2); ctx.quadraticCurveTo(3.4, -4.4, 2.6, -2.0); ctx.stroke();
+      } else {
+        ctx.beginPath(); ctx.ellipse(-3.2, 2.2, 2.0, 1.4, -0.35, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(2.6, 1.0, 2.0, 1.4, -0.35, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-1.3, 1.8); ctx.lineTo(-1.3, -4.6); ctx.lineTo(4.5, -5.8); ctx.lineTo(4.5, 0.5); ctx.stroke();
+      }
+      ctx.restore();
+    };
+    // 右上角两条错落交织的柔和五线谱弧带
+    drawRibbonStaff(W - 118, -2, W - 56, 18, W + 4, Math.min(48, H * 0.56), 2.5);
+    drawRibbonStaff(W - 76, -4, W - 34, 26, W + 2, Math.min(72, H * 0.80), 2.2);
+    // 右上角 7 个大小错落、角度微乱的红金小音符
+    const trNotes = [
+      [W - 102, 10, 0.72, -0.22, false, false],
+      [W - 78,  17, 0.86,  0.14, true,  true],
+      [W - 56,  11, 0.68, -0.18, false, false],
+      [W - 38,  26, 0.96,  0.10, true,  false],
+      [W - 22,  16, 0.76, -0.26, false, true],
+      [W - 16,  42, 0.84,  0.20, false, false],
+      [W - 10,  62, 0.66, -0.14, true,  true],
+    ];
+    trNotes.forEach(([x, y, sc, rot, dbl, gold]) => {
+      drawMiniNote(x + (rng() - 0.5) * 4, y + (rng() - 0.5) * 3, sc, rot, dbl, gold);
+    });
+    // 左下角轻呼应短五线谱 + 2 枚小音符
+    drawRibbonStaff(-2, H - 14, 16, H - 18, 38, H + 2, 2.1);
+    drawMiniNote(12, H - 14, 0.74, -0.18, false, false);
+    drawMiniNote(26, H - 8,  0.66,  0.16, true,  true);
+  };
+
   const cdDrawStippleCorners = (ctx, W, H, seed, count, colMain, colHi, d) => {
     const r = cdMkRng(seed);
     for (let i = 0; i < count; i += 1) {
@@ -2115,54 +2214,84 @@ ${tokenLines}
     const dotScale = (lowSpec ? 0.55 : 1) * Math.min(2.2, Math.max(0.7, W / 740));
 
     if (themeId === 'winter-snow') {
-      const back = cdGenRidgePts(W, 601, 2.0, 6.0, 68, boxR);
-      const front = cdGenRidgePts(W, 611, 2.2, 6.2, 62, boxR);
-      const gb = ctx.createLinearGradient(0, 0, 0, gradH);
-      gb.addColorStop(0, d ? 'rgba(96,165,250,0.34)' : 'rgba(157,200,248,0.62)');
-      gb.addColorStop(1, d ? 'rgba(59,130,246,0.12)' : 'rgba(200,226,252,0.45)');
-      cdTraceUndulatingFill(ctx, back.pts, back.sh, W, boxR);
-      ctx.fillStyle = gb;
-      ctx.fill();
-      ctx.strokeStyle = d ? 'rgba(96,165,250,0.40)' : 'rgba(142,191,244,0.55)';
-      ctx.lineWidth = 0.55;
-      ctx.stroke();
-
-      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
-      gf.addColorStop(0, d ? 'rgba(147,197,253,0.62)' : 'rgba(198,224,252,0.92)');
-      gf.addColorStop(0.52, d ? 'rgba(186,230,253,0.48)' : 'rgba(227,240,254,0.96)');
-      gf.addColorStop(1, d ? 'rgba(96,165,250,0.24)' : 'rgba(174,210,248,0.74)');
-      cdTraceUndulatingFill(ctx, front.pts, front.sh, W, boxR);
-      ctx.fillStyle = gf;
-      ctx.fill();
-      ctx.strokeStyle = d ? 'rgba(147,197,253,0.72)' : 'rgba(125,179,240,0.90)';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-
-      ctx.save();
-      ctx.clip();
-      const r = cdMkRng(611);
-      const gn = Math.round(120 * dotScale);
-      for (let i = 0; i < gn; i += 1) {
-        const x = 6 + r() * Math.max(10, W - 12);
-        const topY = cdSampleRidgeY(front.pts, front.sh, W, x, boxR);
-        const rimY = cdTopRimY(x, W, boxR);
-        const y = topY + 0.8 + r() * Math.max(1.2, rimY - topY - 0.8);
-        const rad = 0.32 + r() * 0.55;
-        ctx.fillStyle = i % 2 === 0 ? '#FFFFFF' : (d ? '#BAE6FD' : '#7CB5F9');
-        ctx.globalAlpha = 0.24 + r() * 0.44;
+      // 平缓三层淡冰蓝松软雪坡（贴合顶边圆角、无大波浪、无蓝点）
+      const drawSnowLayer = (amp, baseH, freq, phase, topCol, botCol, shadowBlur = 0) => {
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, rad, 0, Math.PI * 2);
+        const xStart = Math.max(8, boxR * 0.7);
+        const xEnd = Math.max(xStart + 16, W - xStart);
+        const span = xEnd - xStart;
+        const steps = 40;
+        ctx.moveTo(xStart, cdTopRimY(xStart, W, boxR) + 1.5);
+        for (let i = 0; i <= steps; i += 1) {
+          const t = i / steps;
+          const x = xStart + span * t;
+          const rimY = cdTopRimY(x, W, boxR);
+          const edge = Math.sin(Math.min(1, t * 7) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 7) * Math.PI * 0.5);
+          const undul = Math.sin(t * Math.PI * freq + phase) * amp + Math.sin(t * Math.PI * (freq * 1.9) + phase * 1.7) * (amp * 0.35);
+          const y = rimY - (baseH + undul) * edge;
+          ctx.lineTo(x, y);
+        }
+        for (let i = steps; i >= 0; i -= 1) {
+          const t = i / steps;
+          const x = xStart + span * t;
+          ctx.lineTo(x, cdTopRimY(x, W, boxR) + 1.5);
+        }
+        ctx.closePath();
+        if (shadowBlur > 0) {
+          ctx.shadowColor = d ? 'rgba(15,23,42,0.42)' : 'rgba(148,175,205,0.20)';
+          ctx.shadowBlur = shadowBlur;
+          ctx.shadowOffsetY = 1;
+        }
+        const g = ctx.createLinearGradient(0, 0, 0, gradH + 2);
+        g.addColorStop(0, topCol);
+        g.addColorStop(1, botCol);
+        ctx.fillStyle = g;
         ctx.fill();
-      }
-      ctx.restore();
+        ctx.restore();
+      };
 
-      ctx.globalAlpha = d ? 0.42 : 0.88;
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.05;
+      // 远层淡冰蓝雪影
+      drawSnowLayer(
+        1.4, 7.6, 3.2, 0.4,
+        d ? 'rgba(147,197,253,0.30)' : 'rgba(206,229,252,0.86)',
+        d ? 'rgba(96,165,250,0.14)' : 'rgba(186,217,248,0.72)'
+      );
+      // 中层浅冰蓝粉雪
+      drawSnowLayer(
+        1.1, 5.5, 4.1, 2.1,
+        d ? 'rgba(186,224,255,0.52)' : 'rgba(230,243,254,0.95)',
+        d ? 'rgba(147,197,253,0.28)' : 'rgba(207,230,252,0.86)'
+      );
+      // 前层微蓝柔白雪面
+      drawSnowLayer(
+        0.85, 3.6, 2.7, 4.0,
+        d ? 'rgba(224,242,254,0.82)' : '#F6FAFF',
+        d ? 'rgba(176,214,250,0.58)' : '#E2F0FD',
+        2.5
+      );
+
+      // 前层雪脊极细高光
+      ctx.save();
+      ctx.beginPath();
+      const xStart = Math.max(8, boxR * 0.7);
+      const xEnd = Math.max(xStart + 16, W - xStart);
+      const span = xEnd - xStart;
+      for (let i = 0; i <= 40; i += 1) {
+        const t = i / 40;
+        const x = xStart + span * t;
+        const rimY = cdTopRimY(x, W, boxR);
+        const edge = Math.sin(Math.min(1, t * 7) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 7) * Math.PI * 0.5);
+        const undul = Math.sin(t * Math.PI * 2.7 + 4.0) * 0.85 + Math.sin(t * Math.PI * 5.13 + 6.8) * 0.30;
+        const y = rimY - (3.6 + undul) * edge + 0.4;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = d ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 0.95;
       ctx.lineCap = 'round';
-      cdTraceCrestStroke(ctx, front.pts, front.sh, W, boxR);
       ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.restore();
     } else if (themeId === 'meadow-soft') {
       const ink = d ? '212,216,221' : '20,22,24';
       const back = cdGenRidgePts(W, 201, 2.0, 6.6, 78, boxR);
@@ -2458,7 +2587,27 @@ ${tokenLines}
       cdDrawFrostFern(ctx, 1, H - 7, -Math.PI * 0.16, 11, 2);
       cdDrawFrostFern(ctx, 12, H - 1, -Math.PI * 0.40, 9, 2);
       ctx.restore();
-      cdDrawStippleCorners(ctx, W, H, 619, Math.round(230 * dotScale), d ? '#A5D0FC' : '#74AEED', '#FFFFFF', d);
+      // 发丝级淡蓝微裂纹：与原版冰晶枝杈相互交叠穿插
+      cdDrawIceCrack(ctx, [[W - 102, 1], [W - 107, 9], [W - 114, 15], [W - 121, 18]], d, 0.90);
+      cdDrawIceCrack(ctx, [[W - 107, 9], [W - 101, 16]], d, 0.70);
+      cdDrawIceCrack(ctx, [[W - 72, 1], [W - 77, 10], [W - 84, 18], [W - 92, 24], [W - 98, 28]], d, 0.95);
+      cdDrawIceCrack(ctx, [[W - 77, 10], [W - 70, 18], [W - 73, 25]], d, 0.72);
+      cdDrawIceCrack(ctx, [[W - 84, 18], [W - 88, 27]], d, 0.65);
+      cdDrawIceCrack(ctx, [[W - 42, 1], [W - 48, 11], [W - 56, 20], [W - 64, 27], [W - 71, 33]], d, 1.0);
+      cdDrawIceCrack(ctx, [[W - 48, 11], [W - 41, 21], [W - 45, 29]], d, 0.75);
+      cdDrawIceCrack(ctx, [[W - 56, 20], [W - 53, 30]], d, 0.64);
+      cdDrawIceCrack(ctx, [[W - 10, 3], [W - 20, 12], [W - 30, 23], [W - 39, 32], [W - 46, 39]], d, 1.0);
+      cdDrawIceCrack(ctx, [[W - 20, 12], [W - 17, 23], [W - 23, 32]], d, 0.76);
+      cdDrawIceCrack(ctx, [[W - 30, 23], [W - 26, 34]], d, 0.66);
+      cdDrawIceCrack(ctx, [[W - 2, 22], [W - 12, 30], [W - 22, 39], [W - 30, 48]], d, 0.92);
+      cdDrawIceCrack(ctx, [[W - 12, 30], [W - 11, 41], [W - 17, 49]], d, 0.70);
+      cdDrawIceCrack(ctx, [[W - 2, 44], [W - 12, 51], [W - 20, 59], [W - 26, 66]], d, 0.85);
+      cdDrawIceCrack(ctx, [[W - 12, 51], [W - 8, 61]], d, 0.62);
+      cdDrawIceCrack(ctx, [[W - 2, 68], [W - 10, 74], [W - 16, 80]], d, 0.76);
+      cdDrawIceCrack(ctx, [[2, H - 7], [11, H - 10], [19, H - 14], [27, H - 16]], d, 0.90);
+      cdDrawIceCrack(ctx, [[11, H - 10], [15, H - 18], [20, H - 24]], d, 0.70);
+      cdDrawIceCrack(ctx, [[12, H - 2], [16, H - 10], [23, H - 18], [28, H - 24]], d, 0.82);
+      cdDrawStippleCorners(ctx, W, H, 619, Math.round(160 * dotScale), d ? '#A5D0FC' : '#74AEED', '#FFFFFF', d);
     } else if (themeId === 'meadow-soft') {
       const inkRgb = d ? '212,216,221' : '20,22,24';
       const ink = d ? '#D4D8DD' : '#141618';
@@ -2485,43 +2634,52 @@ ${tokenLines}
       drawCornerGlow(0, H, 90, d ? '110,231,183' : '134,239,172', d ? 0.18 : 0.24);
       cdDrawStippleCorners(ctx, W, H, 319, Math.round(200 * dotScale), d ? '#C4B5FD' : '#A78BFA', d ? '#F9A8D4' : '#F472B6', d);
     } else if (themeId === 'summer-rain') {
-      drawCornerGlow(W, 0, 144, d ? '45,212,191' : '125,211,252', d ? 0.24 : 0.30);
-      drawCornerGlow(0, H, 86, d ? '45,212,191' : '125,211,252', d ? 0.16 : 0.22);
-      cdDrawStippleCorners(ctx, W, H, 420, Math.round(180 * dotScale), d ? '#5EEAD4' : '#38BDF8', '#FFFFFF', d);
-      const r2 = cdMkRng(419);
-      const dn = Math.round(24 * (lowSpec ? 0.65 : 1));
-      for (let i = 0; i < dn; i += 1) {
-        const dist = Math.pow(r2(), 1.85);
-        const x = W - 4 - dist * Math.min(78, W * 0.25);
-        const y = 4 + Math.pow(r2(), 1.3) * Math.max(14, H - 14);
-        const rad = 0.9 + r2() * 1.45 * (1 - dist * 0.5);
-        ctx.globalAlpha = (1 - dist * 0.78) * (d ? 0.34 : 0.42);
-        ctx.fillStyle = d ? 'rgba(153,246,228,0.14)' : 'rgba(224,247,250,0.65)';
-        ctx.strokeStyle = d ? '#99F6E4' : '#0EA5A4';
-        ctx.lineWidth = 0.45;
-        ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath(); ctx.arc(x - rad * 0.3, y - rad * 0.3, rad * 0.28, 0, Math.PI * 2); ctx.fill();
-      }
+      drawCornerGlow(W, 0, 148, d ? '45,212,191' : '125,211,252', d ? 0.22 : 0.26);
+      drawCornerGlow(0, H, 92, d ? '45,212,191' : '125,211,252', d ? 0.16 : 0.22);
+      ctx.save();
+      ctx.globalAlpha = d ? 0.62 : 0.70;
+      // 右上角 7 枝自然风拂垂柳（长短、弯弧、交叉角度各异，随风微乱）
+      cdDrawWillowBranch(ctx, W - 118, 0, W - 122, 13, W - 134, 21, 4, 7.2, d, 401);
+      cdDrawWillowBranch(ctx, W - 88,  0, W - 98,  15, W - 94,  33, 5, 8.6, d, 409);
+      cdDrawWillowBranch(ctx, W - 56,  0, W - 64,  22, W - 82,  41, 6, 9.4, d, 417);
+      cdDrawWillowBranch(ctx, W - 32,  0, W - 46,  19, W - 42,  48, 7, 9.6, d, 423);
+      cdDrawWillowBranch(ctx, W - 4,  Math.min(10, H * 0.14), W - 26, Math.min(26, H * 0.34), W - 36, Math.min(54, H * 0.62), 6, 9.0, d, 431);
+      cdDrawWillowBranch(ctx, W - 1,  Math.min(30, H * 0.36), W - 12, Math.min(46, H * 0.54), W - 28, Math.min(68, H * 0.76), 5, 8.0, d, 439);
+      cdDrawWillowBranch(ctx, W - 1,  Math.min(54, H * 0.62), W - 15, Math.min(66, H * 0.74), W - 14, Math.min(82, H * 0.90), 4, 7.0, d, 447);
+      // 几片随风飘散的零星小柳叶
+      cdDrawWillowLeaf(ctx, W - 76, 18, 2.35, 6.8, 1.5, d, 0.58);
+      cdDrawWillowLeaf(ctx, W - 54, 44, 1.85, 6.2, 1.35, d, 0.52);
+      cdDrawWillowLeaf(ctx, W - 26, 62, 2.65, 5.8, 1.3, d, 0.48);
+      // 左下角 2 枝自然歪斜小柳枝
+      cdDrawWillowBranch(ctx, 0, H - 12, 11, H - 19, 26, H - 20, 4, 7.4, d, 457);
+      cdDrawWillowBranch(ctx, 11, H, 23, H - 7, 30, H - 16, 3, 6.6, d, 463);
+      ctx.restore();
+      cdDrawStippleCorners(ctx, W, H, 420, Math.round(115 * dotScale), d ? '#5EEAD4' : '#38BDF8', '#FFFFFF', d);
       ctx.globalAlpha = 1;
     } else if (themeId === 'autumn-maple') {
-      drawCornerGlow(W, 0, 144, d ? '251,146,60' : '253,186,116', d ? 0.24 : 0.28);
-      drawCornerGlow(0, H, 90, d ? '245,158,11' : '253,230,138', d ? 0.18 : 0.24);
-      cdDrawStippleCorners(ctx, W, H, 519, Math.round(200 * dotScale), d ? '#FB923C' : '#EA7430', d ? '#FDE68A' : '#F59E0B', d);
-    } else {
-      drawCornerGlow(W, 0, 142, d ? '255,122,122' : '244,138,138', d ? 0.22 : 0.26);
-      drawCornerGlow(0, H, 84, d ? '255,122,122' : '244,138,138', d ? 0.14 : 0.18);
+      drawCornerGlow(W, 0, 148, d ? '251,146,60' : '253,186,116', d ? 0.22 : 0.26);
+      drawCornerGlow(0, H, 92, d ? '245,158,11' : '253,230,138', d ? 0.16 : 0.22);
+      const twigCols = d ? ['#FDBA74', '#FCD34D', '#FB923C'] : ['#F59E0B', '#FB923C', '#EA580C'];
       ctx.save();
-      ctx.strokeStyle = d ? '#FFA8A8' : '#DC4848';
-      ctx.lineWidth = 0.45;
-      for (let rad = 10; rad <= 46; rad += 3.6) {
-        ctx.globalAlpha = Math.max(0.03, 0.22 - rad * 0.004);
-        ctx.beginPath();
-        ctx.arc(W - 6, 12, rad, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+      ctx.globalAlpha = d ? 0.52 : 0.60;
+      // 参照冬日主题布局：右上角沿顶边与右边错落排布大大小小 7 簇枯树枝+沙棘果
+      cdDrawMapleTwig(ctx, W - 104, 0, Math.PI * 0.54, 9.5, 2, d, twigCols);
+      cdDrawMapleTwig(ctx, W - 74, 0, Math.PI * 0.58, 12.5, 3, d, twigCols);
+      cdDrawMapleTwig(ctx, W - 44, 0, Math.PI * 0.64, 14.5, 3, d, twigCols);
+      cdDrawMapleTwig(ctx, W - 12, 4, Math.PI * 0.78, 16.5, 3, d, twigCols);
+      cdDrawMapleTwig(ctx, W - 1, Math.min(22, H * 0.26), Math.PI * 0.88, 14.5, 3, d, twigCols);
+      cdDrawMapleTwig(ctx, W - 1, Math.min(44, H * 0.52), Math.PI * 0.96, 12.0, 2, d, twigCols);
+      cdDrawMapleTwig(ctx, W - 1, Math.min(68, H * 0.78), Math.PI * 1.04, 9.5, 2, d, twigCols);
+      // 左下角 2 簇呼应小枝
+      cdDrawMapleTwig(ctx, 1, H - 7, -Math.PI * 0.16, 10.5, 2, d, twigCols);
+      cdDrawMapleTwig(ctx, 12, H - 1, -Math.PI * 0.40, 8.5, 2, d, twigCols);
       ctx.restore();
-      cdDrawStippleCorners(ctx, W, H, 119, Math.round(180 * dotScale), d ? '#FF9494' : '#E86868', d ? '#F5C451' : '#E5A93C', d);
+      cdDrawStippleCorners(ctx, W, H, 519, Math.round(140 * dotScale), d ? '#FB923C' : '#EA7430', d ? '#FDE68A' : '#F59E0B', d);
+    } else {
+      drawCornerGlow(W, 0, 148, d ? '255,122,122' : '244,138,138', d ? 0.22 : 0.26);
+      drawCornerGlow(0, H, 88, d ? '255,122,122' : '244,138,138', d ? 0.14 : 0.18);
+      cdDrawMusicCorner(ctx, W, H, d);
+      cdDrawStippleCorners(ctx, W, H, 119, Math.round(135 * dotScale), d ? '#FF9494' : '#E86868', d ? '#F5C451' : '#E5A93C', d);
     }
   };
 
@@ -2656,11 +2814,15 @@ ${tokenLines}
 
       const hr = host.getBoundingClientRect();
       const cr = innerCard.getBoundingClientRect();
-      let boxR = 22;
-      try {
-        const parsedR = parseFloat(getComputedStyle(host).borderTopLeftRadius);
-        if (Number.isFinite(parsedR) && parsedR > 0) boxR = Math.max(10, Math.min(30, parsedR));
-      } catch {}
+      let boxR = host.__atkBoxR;
+      if (!Number.isFinite(boxR)) {
+        boxR = 22;
+        try {
+          const parsedR = parseFloat(getComputedStyle(host).borderTopLeftRadius);
+          if (Number.isFinite(parsedR) && parsedR > 0) boxR = Math.max(10, Math.min(30, parsedR));
+        } catch {}
+        host.__atkBoxR = boxR;
+      }
       const topW = Math.max(120, Math.round(hr.width));
       const topH = 26;
       const cornerW = Math.max(120, Math.round(cr.width || hr.width));
@@ -2810,9 +2972,17 @@ ${tokenLines}
     if (focused && !wasFocused) html.setAttribute('data-atk-composer-focused', '1');
     else if (!focused && wasFocused) html.removeAttribute('data-atk-composer-focused');
   };
+  let focusSyncTimer = 0;
+  const scheduleComposerFocusSync = () => {
+    if (disposed || focusSyncTimer) return;
+    focusSyncTimer = setTimeout(() => {
+      focusSyncTimer = 0;
+      syncComposerFocus();
+    }, 0);
+  };
   addListener(document, 'focusin', syncComposerFocus, true);
-  addListener(document, 'focusout', () => { syncComposerFocus(); setTimeout(syncComposerFocus, 0); }, true);
-  addListener(document, 'pointerdown', () => setTimeout(syncComposerFocus, 0), true);
+  addListener(document, 'focusout', () => { syncComposerFocus(); scheduleComposerFocusSync(); }, true);
+  addListener(document, 'pointerdown', scheduleComposerFocusSync, true);
   addListener(window, 'blur', () => {
     if (!disposed && document.documentElement) document.documentElement.removeAttribute('data-atk-composer-focused');
   });
@@ -2836,7 +3006,15 @@ ${tokenLines}
   };
   addListener(window, 'popstate', notifyRouteSwitch);
   addListener(window, 'hashchange', notifyRouteSwitch);
-  addListener(window, 'resize', positionDockBar);
+  let dockResizeRaf = 0;
+  const scheduleDockResize = () => {
+    if (disposed || dockResizeRaf) return;
+    dockResizeRaf = requestAnimationFrame(() => {
+      dockResizeRaf = 0;
+      if (!disposed) positionDockBar();
+    });
+  };
+  addListener(window, 'resize', scheduleDockResize);
   syncHidden();
   syncComposerFocus();
 
@@ -2963,6 +3141,11 @@ ${tokenLines}
     if (obsIdleId && typeof window.cancelIdleCallback === 'function') { window.cancelIdleCallback(obsIdleId); obsIdleId = 0; }
     if (prefsPushTimer) { clearTimeout(prefsPushTimer); prefsPushTimer = 0; }
     if (autoQuotaTimer) { clearTimeout(autoQuotaTimer); autoQuotaTimer = 0; }
+    if (liveCardHideTimer) { clearTimeout(liveCardHideTimer); liveCardHideTimer = 0; }
+    if (dockRemoveTimer) { clearTimeout(dockRemoveTimer); dockRemoveTimer = 0; }
+    if (modalClearTimer) { clearTimeout(modalClearTimer); modalClearTimer = 0; }
+    if (focusSyncTimer) { clearTimeout(focusSyncTimer); focusSyncTimer = 0; }
+    if (dockResizeRaf) { cancelAnimationFrame(dockResizeRaf); dockResizeRaf = 0; }
     if (liveTimerId) clearInterval(liveTimerId);
     if (dockAlignTimer) clearInterval(dockAlignTimer);
     if (switchClearRaf) { cancelAnimationFrame(switchClearRaf); switchClearRaf = 0; }
