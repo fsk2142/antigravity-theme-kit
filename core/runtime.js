@@ -3297,6 +3297,9 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     }
   };
 
+  // 流式回复会持续修改气泡/代码块内部的文本与节点；这些变化不影响设置面板、侧栏图标、额度环等
+  // DOM 观察任务，直接跳过可避免生成期间反复排队 runDomObsWork。
+  const DOM_OBS_CHAT_SEL = '[data-testid="agent-message-bubble"], [data-testid="user-message-bubble"], .agy-user-bubble, [data-markdown-root], .prose, .markdown, pre, code, .shimmer-text-track';
   const domObs = new MutationObserver((mutations) => {
     if (disposed || document.hidden || obsTimer || obsIdleId) return;
     let hasExternal = false;
@@ -3310,6 +3313,8 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
       }
       const t = m.target;
       if (t && t.nodeType === 1 && (t.hasAttribute?.('data-atk-owned') || t.closest?.('[data-atk-owned="1"]'))) continue;
+      const targetEl = t && t.nodeType === 1 ? t : t?.parentElement;
+      if (targetEl && targetEl.closest?.(DOM_OBS_CHAT_SEL)) continue;
       hasExternal = true;
       break;
     }

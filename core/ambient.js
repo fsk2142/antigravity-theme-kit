@@ -147,20 +147,27 @@
   const findWorkingComposers = () => {
     const found = [];
     const seen = new Set();
-    let btns = document.querySelectorAll('button[data-testid="input-cancel-button"]');
-    if (btns.length === 0) btns = document.querySelectorAll(STOP_BTN_SEL);
-    for (let i = 0; i < btns.length; i += 1) {
-      const btn = btns[i];
-      if (btn.closest?.('[data-atk-owned="1"]') || btn.disabled) continue;
-      const r = btn.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
-      const box = btn.closest?.(COMPOSER_SEL);
-      if (box && !seen.has(box)) {
-        const br = box.getBoundingClientRect();
-        if (br.width >= 120 && br.height >= 20 && br.bottom > 0 && br.top < window.innerHeight) {
-          seen.add(box);
-          found.push(box);
+    // 只在少量输入框容器内查找停止键，避免空闲时每 2.5s 对整个文档跑多组属性子串选择器
+    const boxes = document.querySelectorAll(COMPOSER_SEL);
+    for (let b = 0; b < boxes.length; b += 1) {
+      const box = boxes[b];
+      let btns = box.querySelectorAll('button[data-testid="input-cancel-button"]');
+      if (btns.length === 0) btns = box.querySelectorAll(STOP_BTN_SEL);
+      for (let i = 0; i < btns.length; i += 1) {
+        const btn = btns[i];
+        if (btn.closest?.('[data-atk-owned="1"]') || btn.disabled) continue;
+        const r = btn.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const owner = btn.closest?.(COMPOSER_SEL);
+        if (owner !== box) continue;
+        if (!seen.has(box)) {
+          const br = box.getBoundingClientRect();
+          if (br.width >= 120 && br.height >= 20 && br.bottom > 0 && br.top < window.innerHeight) {
+            seen.add(box);
+            found.push(box);
+          }
         }
+        break;
       }
     }
     const getMainVisibleComposer = () => {
@@ -172,7 +179,11 @@
     };
 
     if (found.length === 0) {
-      const spinner = document.querySelector('[data-testid="agent-loading"], [data-testid="agent-message-bubble"] [data-testid="status-loading-spinner"]');
+      let spinner = document.querySelector('[data-testid="agent-loading"]');
+      if (!spinner) {
+        const bubbles = document.querySelectorAll('[data-testid="agent-message-bubble"]');
+        if (bubbles.length > 0) spinner = bubbles[bubbles.length - 1].querySelector('[data-testid="status-loading-spinner"]');
+      }
       if (spinner) {
         const sr = spinner.getBoundingClientRect();
         if (sr.width > 0 && sr.height > 0) {
