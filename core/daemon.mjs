@@ -30,6 +30,8 @@ const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 const VERSION = '1.0.0';
 const DEFAULT_PORTS = [9222, 9223, 9229, 9333];
 const POLL_INTERVAL_MS = 3500;
+const IDLE_POLL_INTERVAL_MS = 900;
+const POST_INJECT_VERIFY_MS = 8000;
 const PROC_SCAN_INTERVAL_MS = 300000;
 const API_TOKEN_FILE = path.join(ROOT_DIR, '.api-token');
 function loadOrCreateApiToken() {
@@ -1140,7 +1142,10 @@ async function runDaemon(extraPorts) {
   let tickRunning = false;
   let lastTickErr = '';
   const injectedMap = new Map();
+  const injectedAt = new Map();
   let heartbeatTick = 0;
+  let lastTargetCount = 0;
+  let fastUntil = 0;
 
   const tick = async () => {
     if (tickRunning) return;
@@ -1151,18 +1156,24 @@ async function runDaemon(extraPorts) {
       cachedPayload = next;
       if (hashChanged) {
         injectedMap.clear();
+        injectedAt.clear();
         logDaemon('INFO', `payload loaded (hash=${next.hash}, themes=${next.themeCount})`);
       }
       const hits = await discoverActiveTargets(extraPorts, false, heartbeatTick === 0);
+      lastTargetCount = hits.length;
       const aliveIds = new Set();
       heartbeatTick = (heartbeatTick + 1) % 10;
       const expectedLiveUrl = `http://127.0.0.1:${statsServerPort || 18765}/atk-live`;
       const expectedQuotaUrl = `http://127.0.0.1:${statsServerPort || 18765}/atk-quota`;
+      let didInject = false;
       for (const { target } of hits) {
         const tid = target.id || target.webSocketDebuggerUrl;
         aliveIds.add(tid);
-        // 已注入且 hash 一致的窗口每 10 轮（~35s）做一次 CDP 探活，大幅减少主线程 WebSocket 建连打断
-        if (injectedMap.get(tid) === cachedPayload.hash && heartbeatTick !== 0) {
+        // 已注入且 hash 一致的窗口常规每 10 轮（~35s）探活一次；
+        // 注入后的 8s 内每轮都确认一次，捕获启动阶段的页面重载/导航导致注入丢失。
+        const lastInjectedAt = injectedAt.get(tid) || 0;
+        const verifying = lastInjectedAt > 0 && (Date.now() - lastInjectedAt) < POST_INJECT_VERIFY_MS;
+        if (injectedMap.get(tid) === cachedPayload.hash && !verifying && heartbeatTick !== 0) {
           continue;
         }
         let pageState = null;
@@ -1176,12 +1187,15 @@ async function runDaemon(extraPorts) {
         }
         if (pageState && pageState.hash === cachedPayload.hash && pageState.hasStyle && pageState.liveUrl === expectedLiveUrl && pageState.quotaUrl === expectedQuotaUrl) {
           injectedMap.set(tid, cachedPayload.hash);
+          if (!injectedAt.has(tid)) injectedAt.set(tid, Date.now());
           continue;
         }
         try {
           const res = await cdpEvaluate(target.webSocketDebuggerUrl, cachedPayload.expr);
           if (res === 'injected' || res === 'already') {
             injectedMap.set(tid, cachedPayload.hash);
+            injectedAt.set(tid, Date.now());
+            didInject = true;
             logDaemon('INFO', `synced target ${tid} (${res}, prevHash=${pageState?.hash || 'empty'}, prevUrl=${pageState?.liveUrl || 'none'} -> hash=${cachedPayload.hash})`);
           }
         } catch (injErr) {
@@ -1190,8 +1204,12 @@ async function runDaemon(extraPorts) {
         }
       }
       for (const tid of injectedMap.keys()) {
-        if (!aliveIds.has(tid)) injectedMap.delete(tid);
+        if (!aliveIds.has(tid)) {
+          injectedMap.delete(tid);
+          injectedAt.delete(tid);
+        }
       }
+      if (didInject) fastUntil = Math.max(fastUntil, Date.now() + POST_INJECT_VERIFY_MS);
       lastTickErr = '';
     } catch (err) {
       const msg = String(err?.stack || err);
@@ -1205,7 +1223,18 @@ async function runDaemon(extraPorts) {
   };
 
   await tick();
-  setInterval(tick, POLL_INTERVAL_MS);
+  // 没有窗口时快速轮询（~0.9s），缩短打开 Antigravity 后等待注入的时间；
+  // 已注入窗口回到 3.5s 常规节奏，注入后 8s 内保持 ~0.8s 的快速复核。
+  const scheduleNext = () => {
+    let delay = POLL_INTERVAL_MS;
+    if (lastTargetCount === 0) delay = IDLE_POLL_INTERVAL_MS;
+    else if (Date.now() < fastUntil) delay = 800;
+    setTimeout(async () => {
+      await tick();
+      scheduleNext();
+    }, delay);
+  };
+  scheduleNext();
 }
 
 const { mode, extraPorts } = parseArgs(process.argv);
