@@ -565,10 +565,17 @@ ${tokenLines}
         });
         group.appendChild(btn);
       }
-      btn.setAttribute('aria-label', label);
-      btn.setAttribute('title', label);
-      btn.setAttribute('aria-pressed', String(Boolean(isSelected)));
-      btn.innerHTML = `<span class="shrink-0 flex items-center">${t.iconSvg || ''}</span>`;
+      const pressed = String(Boolean(isSelected));
+      if (btn.getAttribute('aria-label') !== label) {
+        btn.setAttribute('aria-label', label);
+        btn.setAttribute('title', label);
+      }
+      if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed);
+      // 图标 SVG 在同一次注入生命周期内不会变；只在首次创建时写入，切换主题不再重建 5 个 SVG 节点
+      if (!btn.__atkIconReady) {
+        btn.innerHTML = `<span class="shrink-0 flex items-center">${t.iconSvg || ''}</span>`;
+        btn.__atkIconReady = true;
+      }
     });
   };
 
@@ -596,6 +603,9 @@ ${tokenLines}
 
   let lastLiveData = null;
   let lastLiveCid = '';
+  let liveEpoch = 0;
+  let liveAbortController = typeof AbortController === 'function' ? new AbortController() : null;
+  let pendingPillTimer = 0;
   let liveCardHideTimer = 0;
   let liveCardPinned = false;
   const LS_OFFICIAL_QUOTA_KEY = 'atk_official_quota_cache_v1';
@@ -670,7 +680,7 @@ ${tokenLines}
     return null;
   };
 
-  const tagOfficialContextRing = () => {
+  const tagOfficialContextRing = (captureContext = true) => {
     const hasUntaggedPrimary = Boolean(document.querySelector('[data-testid="context-usage-indicator"]:not([data-atk-official-ctx-ring="1"])'));
     let btn = hasUntaggedPrimary ? null : document.querySelector('[data-atk-official-ctx-ring="1"]');
     const reusedTagged = Boolean(btn && btn.isConnected);
@@ -683,13 +693,15 @@ ${tokenLines}
     if (btn) {
       btn.setAttribute('data-atk-official-ctx-ring', '1');
       // 被动同步官方圆环 aria-label 里的精确百分比（零弹窗、零闪烁，保持与官方口径 100% 一致）
-      const aria = String(btn.getAttribute('aria-label') || btn.getAttribute('title') || '');
-      const m = aria.match(/(\d{1,3})%/);
-      if (m) {
-        const pct = Math.max(0, Math.min(100, Number(m[1])));
-        const prevCtx = officialQuotaCache?.context || {};
-        if (prevCtx.pct !== pct) {
-          saveOfficialQuota({ context: { ...prevCtx, pct } });
+      if (captureContext) {
+        const aria = String(btn.getAttribute('aria-label') || btn.getAttribute('title') || '');
+        const m = aria.match(/(\d{1,3})%/);
+        if (m) {
+          const pct = Math.max(0, Math.min(100, Number(m[1])));
+          const prevCtx = officialQuotaCache?.context || {};
+          if (prevCtx.pct !== pct) {
+            saveOfficialQuota({ context: { ...prevCtx, pct } });
+          }
         }
       }
     }
@@ -849,16 +861,21 @@ ${tokenLines}
   };
 
   const fetchLive = async () => {
+    const epoch = liveEpoch;
     const cid = getCurrentConversationId();
     if (!cid) {
       const empty = { ok: true, hasSession: false };
-      lastLiveData = empty;
+      if (epoch === liveEpoch) lastLiveData = empty;
       return empty;
     }
     try {
-      const r = await fetch(`${BUNDLE.liveUrl}?cid=${encodeURIComponent(cid)}`, { cache: 'no-store', headers: atkApiHeaders() });
+      const r = await fetch(`${BUNDLE.liveUrl}?cid=${encodeURIComponent(cid)}`, {
+        cache: 'no-store',
+        headers: atkApiHeaders(),
+        signal: liveAbortController ? liveAbortController.signal : undefined,
+      });
       const d = await r.json();
-      if (disposed || getCurrentConversationId() !== cid) return null;
+      if (disposed || epoch !== liveEpoch || getCurrentConversationId() !== cid) return null;
       if (d && d.ok) lastLiveData = d;
       return d;
     } catch { return null; }
@@ -1362,6 +1379,8 @@ ${tokenLines}
   const updateLivePillText = async (forceFetch = false) => {
     const pill = document.getElementById('atk-live-pill');
     if (!pill || document.hidden || !readSettings().liveMetricsPill) return;
+    const epoch = liveEpoch;
+    const cidAtStart = getCurrentConversationId();
     const now = Date.now();
     const isStreaming = document.documentElement?.getAttribute('data-atk-streaming') === '1';
     if (isStreaming) lastStreamingAt = now;
@@ -1372,8 +1391,11 @@ ${tokenLines}
     }
     lastLiveFetchAt = now;
     const d = await fetchLive();
+    if (disposed || epoch !== liveEpoch || getCurrentConversationId() !== cidAtStart) return;
     if (!pill.isConnected) return;
-    if (!d || !d.ok || !d.hasSession) {
+    // 网络失败/被取消时保留当前显示，避免旧请求把新会话内容误刷成“待机中”
+    if (d === null) return;
+    if (!d.ok || !d.hasSession) {
       if (!lastPillIdle) {
         lastPillIdle = true;
         lastPillMetricsHtml = '';
@@ -1466,6 +1488,8 @@ ${tokenLines}
   let dockRemoveTimer = 0;
   let lastDockGeomKey = '';
   let cachedPrimaryComposer = null;
+  let dockResizeObs = null;
+  let dockObservedComposer = null;
 
   const getPrimaryComposerWithRect = () => {
     if (cachedPrimaryComposer && cachedPrimaryComposer.isConnected) {
@@ -1512,6 +1536,18 @@ ${tokenLines}
         if (document.documentElement && document.documentElement.getAttribute('data-atk-has-dock') !== '1') {
           document.documentElement.setAttribute('data-atk-has-dock', '1');
         }
+        if (typeof ResizeObserver === 'function') {
+          if (!dockResizeObs) {
+            dockResizeObs = new ResizeObserver(() => { if (!disposed) positionDockBar(); });
+          }
+          if (dockObservedComposer !== found.el) {
+            try {
+              dockResizeObs.disconnect();
+              dockResizeObs.observe(found.el);
+              dockObservedComposer = found.el;
+            } catch {}
+          }
+        }
         return;
       }
     }
@@ -1529,6 +1565,60 @@ ${tokenLines}
         }
       }, 700);
     }
+  };
+
+  let dockFixSeq = 0;
+  let dockFollowTimers = [];
+  const scheduleDockFollow = () => {
+    dockFixSeq += 1;
+    const seq = dockFixSeq;
+    for (const t of dockFollowTimers) clearTimeout(t);
+    dockFollowTimers = [];
+    const run = () => { if (!disposed && seq === dockFixSeq) positionDockBar(); };
+    requestAnimationFrame(run);
+    for (const ms of [50, 120, 240, 450, 700, 1000, 1500]) {
+      dockFollowTimers.push(setTimeout(run, ms));
+    }
+  };
+  const handleConversationChange = (cid) => {
+    if (disposed || cid === lastLiveCid) return;
+    lastLiveCid = cid;
+    lastLiveData = null;
+    cachedPrimaryComposer = null;
+    liveEpoch += 1;
+    if (liveAbortController) { try { liveAbortController.abort(); } catch {} }
+    liveAbortController = typeof AbortController === 'function' ? new AbortController() : null;
+    officialQuotaStale = true;
+    if (officialQuotaCache && officialQuotaCache.context) {
+      officialQuotaCache = { ...officialQuotaCache, context: null };
+    }
+    lastPillMetricsHtml = '';
+    lastPillIdle = false;
+    lastLiveFetchAt = 0;
+    lastKnownTurnSig = '';
+    if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+      try { window.__ATK_EXTRAS_REFRESH__({ conversationChanged: true, cid }); } catch {}
+    }
+    const epochAtSwitch = liveEpoch;
+    // 等 React 完成新会话的上下文圆环渲染后再读取 aria-label，避免把旧会话的圆环百分比写回缓存
+    setTimeout(() => {
+      if (!disposed && epochAtSwitch === liveEpoch) tagOfficialContextRing(false);
+    }, 180);
+    // 新会话数据若超过 140ms 仍未返回，再显示占位；快响应时不闪“读取中”
+    if (pendingPillTimer) clearTimeout(pendingPillTimer);
+    pendingPillTimer = setTimeout(() => {
+      pendingPillTimer = 0;
+      if (disposed || epochAtSwitch !== liveEpoch || lastLiveData) return;
+      const pill = document.getElementById('atk-live-pill');
+      if (!pill || !pill.isConnected) return;
+      lastPillMetricsHtml = '';
+      lastPillIdle = false;
+      pill.innerHTML = `<span class="atk-live-dot"></span><span>读取中…</span>`;
+    }, 140);
+    updateLivePillText(true);
+    // 会话切换时输入框通常会在几帧内重建/改高度；新会话页的建议区也会把输入框顶上去。
+    // 用 1.5s 的渐进重排覆盖这段布局稳定期，最终仍由 ResizeObserver + 2s 兜底。
+    scheduleDockFollow();
   };
 
   const ensureDockBar = (theme, polarity, settings) => {
@@ -1594,19 +1684,7 @@ ${tokenLines}
         }
         const cid = getCurrentConversationId();
         if (cid !== lastLiveCid) {
-          lastLiveCid = cid;
-          lastLiveData = null;
-          officialQuotaStale = true;
-          if (officialQuotaCache && officialQuotaCache.context) {
-            officialQuotaCache = { ...officialQuotaCache, context: null };
-          }
-          if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
-            try { window.__ATK_EXTRAS_REFRESH__({ conversationChanged: true, cid }); } catch {}
-          }
-          tagOfficialContextRing();
-          lastPillMetricsHtml = '';
-          lastPillIdle = false;
-          updateLivePillText(true);
+          handleConversationChange(cid);
         }
       }, 2000);
     }
@@ -3206,26 +3284,56 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
   addListener(window, 'blur', () => {
     if (!disposed && document.documentElement) document.documentElement.removeAttribute('data-atk-composer-focused');
   });
-  addListener(window, 'focus', syncComposerFocus);
-  addListener(document, 'visibilitychange', () => { syncHidden(); syncComposerFocus(); });
+  addListener(window, 'focus', () => { syncComposerFocus(); cachedPrimaryComposer = null; scheduleDockFollow(); });
+  addListener(document, 'visibilitychange', () => {
+    syncHidden();
+    syncComposerFocus();
+    if (!disposed && !document.hidden) {
+      // 从托盘/最小化恢复时 DOM 布局可能已在不可见期间变化：清掉 composer 缓存并重新贴附胶囊
+      cachedPrimaryComposer = null;
+      scheduleDockFollow();
+    }
+  });
   const notifyRouteSwitch = () => {
     if (disposed) return;
     const cid = getCurrentConversationId();
     if (cid !== lastLiveCid) {
-      lastLiveCid = cid;
-      lastLiveData = null;
-      officialQuotaStale = true;
-      if (officialQuotaCache && officialQuotaCache.context) {
-        officialQuotaCache = { ...officialQuotaCache, context: null };
-      }
-      if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
-        try { window.__ATK_EXTRAS_REFRESH__({ conversationChanged: true, cid }); } catch {}
-      }
-      updateLivePillText();
+      handleConversationChange(cid);
     }
   };
   addListener(window, 'popstate', notifyRouteSwitch);
   addListener(window, 'hashchange', notifyRouteSwitch);
+  let routeCheckRaf = 0;
+  const scheduleRouteCheck = () => {
+    if (disposed || routeCheckRaf) return;
+    routeCheckRaf = requestAnimationFrame(() => {
+      routeCheckRaf = 0;
+      if (!disposed) notifyRouteSwitch();
+    });
+  };
+  let historyRoutePatched = false;
+  let origPushState = null;
+  let origReplaceState = null;
+  try {
+    if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+      // Navigation API 能覆盖 pushState/replaceState 等同文档导航；currententrychange 在 URL 提交后触发
+      addListener(window.navigation, 'navigate', scheduleRouteCheck);
+      addListener(window.navigation, 'currententrychange', scheduleRouteCheck);
+    }
+    // 同时保留 history 包装作为兜底；两端都触发时 scheduleRouteCheck 会自行去重
+    if (window.history && typeof window.history.pushState === 'function') {
+      origPushState = window.history.pushState;
+      origReplaceState = window.history.replaceState;
+      const wrapHistory = (orig) => function (...args) {
+        const ret = orig.apply(this, args);
+        scheduleRouteCheck();
+        return ret;
+      };
+      window.history.pushState = wrapHistory(origPushState);
+      window.history.replaceState = wrapHistory(origReplaceState);
+      historyRoutePatched = true;
+    }
+  } catch {}
   let dockResizeRaf = 0;
   const scheduleDockResize = () => {
     if (disposed || dockResizeRaf) return;
@@ -3349,7 +3457,6 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     addListener(document, 'DOMContentLoaded', () => {
       if (!disposed && document.body) {
         domObs.observe(document.body, obsOpts);
-        applyAll();
       }
     });
   }
@@ -3428,6 +3535,19 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     if (modalClearTimer) { clearTimeout(modalClearTimer); modalClearTimer = 0; }
     if (focusSyncTimer) { clearTimeout(focusSyncTimer); focusSyncTimer = 0; }
     if (dockResizeRaf) { cancelAnimationFrame(dockResizeRaf); dockResizeRaf = 0; }
+    for (const t of dockFollowTimers) clearTimeout(t);
+    dockFollowTimers = [];
+    if (pendingPillTimer) { clearTimeout(pendingPillTimer); pendingPillTimer = 0; }
+    if (routeCheckRaf) { cancelAnimationFrame(routeCheckRaf); routeCheckRaf = 0; }
+    if (liveAbortController) {
+      try { liveAbortController.abort(); } catch {}
+      liveAbortController = null;
+    }
+    if (dockResizeObs) {
+      try { dockResizeObs.disconnect(); } catch {}
+      dockResizeObs = null;
+      dockObservedComposer = null;
+    }
     if (liveTimerId) clearInterval(liveTimerId);
     if (dockAlignTimer) clearInterval(dockAlignTimer);
     if (switchClearRaf) { cancelAnimationFrame(switchClearRaf); switchClearRaf = 0; }
@@ -3444,6 +3564,10 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     for (const item of boundListeners) {
       try { item.el.removeEventListener(item.type, item.fn, item.opts); } catch {}
     }
+    if (historyRoutePatched) {
+      try { window.history.pushState = origPushState; window.history.replaceState = origReplaceState; } catch {}
+      historyRoutePatched = false;
+    }
     document.querySelectorAll('[data-atk-owned="1"]').forEach((el) => el.remove());
     document.querySelectorAll('[data-atk-official-ctx-ring="1"]').forEach((el) => el.removeAttribute('data-atk-official-ctx-ring'));
     document.querySelectorAll('[data-atk-official-composer-fx="1"]').forEach((el) => el.removeAttribute('data-atk-official-composer-fx'));
@@ -3456,26 +3580,37 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     }
   };
 
-  applyAll();
+  const bootRuntime = () => {
+    if (disposed) return;
+    // 初始会话不算一次“切换”，避免首次 2s 轮询误触发 conversationChanged 而重置动效
+    lastLiveCid = getCurrentConversationId();
+    applyAll();
+    // 新会话页的推荐卡片等内容可能在首次 paint 后才挂载，导致输入框位置继续移动；启动后跟随一小段时间
+    scheduleDockFollow();
 
-  // 从固定端口 daemon 恢复持久化的主题与开关偏好（解决 Antigravity 每次重启随机端口导致 localStorage 丢失）
-  if (BUNDLE.prefsUrl) {
-    fetch(BUNDLE.prefsUrl, { cache: 'no-store', headers: atkApiHeaders() })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((saved) => {
-        if (disposed || userMutatedPrefs || !saved || typeof saved !== 'object') return;
-        let changed = false;
-        if (saved.state && typeof saved.state === 'object' && saved.state.themeId) {
-          writeState(normalizeState(saved.state), true);
-          changed = true;
-        }
-        if (saved.settings && typeof saved.settings === 'object' && Object.keys(saved.settings).length > 0) {
-          writeSettings({ ...DEFAULT_SETTINGS, ...saved.settings }, true);
-          changed = true;
-        }
-        if (changed) applyAll();
-        else pushPrefsToDaemon();
-      })
-      .catch(() => {});
-  }
+    // 从固定端口 daemon 恢复持久化的主题与开关偏好（解决 Antigravity 每次重启随机端口导致 localStorage 丢失）
+    if (BUNDLE.prefsUrl) {
+      fetch(BUNDLE.prefsUrl, { cache: 'no-store', headers: atkApiHeaders() })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((saved) => {
+          if (disposed || userMutatedPrefs || !saved || typeof saved !== 'object') return;
+          let changed = false;
+          if (saved.state && typeof saved.state === 'object' && saved.state.themeId) {
+            writeState(normalizeState(saved.state), true);
+            changed = true;
+          }
+          if (saved.settings && typeof saved.settings === 'object' && Object.keys(saved.settings).length > 0) {
+            writeSettings({ ...DEFAULT_SETTINGS, ...saved.settings }, true);
+            changed = true;
+          }
+          if (changed) applyAll();
+          else pushPrefsToDaemon();
+        })
+        .catch(() => {});
+    }
+  };
+  // 允许 daemon 在文档刚建立、body 还没就绪时提前注入：等 DOMContentLoaded 再做首次 applyAll，
+  // 避免早期注入时主题 extras 因 !document.body 被永久跳过。
+  if (document.body) bootRuntime();
+  else addListener(document, 'DOMContentLoaded', () => { if (!disposed) bootRuntime(); });
 })();

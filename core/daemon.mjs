@@ -30,7 +30,7 @@ const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 const VERSION = '1.0.0';
 const DEFAULT_PORTS = [9222, 9223, 9229, 9333];
 const POLL_INTERVAL_MS = 3500;
-const IDLE_POLL_INTERVAL_MS = 900;
+const IDLE_POLL_INTERVAL_MS = 500;
 const POST_INJECT_VERIFY_MS = 8000;
 const PROC_SCAN_INTERVAL_MS = 300000;
 const API_TOKEN_FILE = path.join(ROOT_DIR, '.api-token');
@@ -266,6 +266,8 @@ function isAntigravityTarget(t) {
   }
   if (t.type === 'page') {
     if (/^(file|vscode-file|app|antigravity|jetski):\/\//i.test(url) || /antigravity/i.test(String(t.title || ''))) return true;
+    // 应用刚打开时 document.title 可能还没写上；本地应用的会话/侧栏 URL 已经可作为早期识别信号
+    if (/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/(?:c\/[0-9a-f-]{36}|view\/|settings(?:\/|\?|$))/i.test(url)) return true;
   }
   if (t.type === 'iframe' && /^plugin:\/\/swarm--/i.test(url)) return true;
   return false;

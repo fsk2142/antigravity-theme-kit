@@ -195,7 +195,8 @@
 
     // 信号 3：后台任务/子任务运行中
     // 避开全量聊天区 <span> 截断问题：1) 仅扫描输入框紧邻上方兄弟条带；2) 倒序扫描全局轻量控件/状态栏，排除对话气泡防误报
-    if (found.length === 0) {
+    // 空闲时每 2 次 sync（约 5s）扫描一次；停止键/spinner 快路径仍每轮执行，不影响生成态切换速度
+    if (found.length === 0 && ((findWorkingComposers._bgScanTick = ((findWorkingComposers._bgScanTick || 0) + 1) % 2) === 1)) {
       const ZERO_TASK_RE = /(?:(?:^|\s)0\s*(?:个|tasks?|background)|已完成|completed|finished)/i;
       const BG_TASK_RE = /(?:[1-9]\d*\s*(?:个(?:后台|子)任务(?:正在运行|运行中)?|个任务(?:正在运行|运行中)|个后台进程|tasks?\s*(?:running|in\s+background)|background\s+tasks?(?:\s+running)?|running\s+tasks?)|(?:后台任务|子任务)(?:正在运行|运行中)|正在后台运行|后台运行中|running\s+in\s+background)/i;
       const CHAT_BUBBLE_SEL = '[data-atk-owned="1"], [data-testid="agent-message-bubble"], [data-testid="user-message-bubble"], .agy-user-bubble, .prose, pre, code, aside, nav, [role="navigation"], [data-testid*="sidebar" i]';
