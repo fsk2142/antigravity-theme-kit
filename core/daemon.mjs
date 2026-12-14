@@ -30,7 +30,33 @@ const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 const VERSION = '1.0.0';
 const DEFAULT_PORTS = [9222, 9223, 9229, 9333];
 const POLL_INTERVAL_MS = 3500;
-const PROC_SCAN_INTERVAL_MS = 30000;
+const PROC_SCAN_INTERVAL_MS = 300000;
+const API_TOKEN_FILE = path.join(ROOT_DIR, '.api-token');
+function loadOrCreateApiToken() {
+  const readExisting = () => {
+    try {
+      const existing = fs.readFileSync(API_TOKEN_FILE, 'utf8').trim();
+      if (/^[0-9a-f]{32,128}$/i.test(existing)) return existing;
+    } catch {}
+    return '';
+  };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const existing = readExisting();
+    if (existing) return existing;
+    const fresh = crypto.randomBytes(24).toString('hex');
+    try {
+      fs.mkdirSync(ROOT_DIR, { recursive: true });
+      // 'wx' 原子创建：若并发进程已抢先写入，则下一轮回读同一 token，避免 daemon 与 --once 各持一份
+      fs.writeFileSync(API_TOKEN_FILE, fresh + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return fresh;
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') return fresh;
+    }
+  }
+  return readExisting() || crypto.randomBytes(24).toString('hex');
+}
+const API_TOKEN = loadOrCreateApiToken();
+let lastNocacheAt = 0;
 const LOG_MAX_BYTES = 512 * 1024;
 const LOG_KEEP_BYTES = 256 * 1024;
 const DUPLICATE_DAEMON_EXIT_CODE = 42;
@@ -551,42 +577,108 @@ async function getCachedQuotaJson(bypass = false) {
   return { json, cached: false };
 }
 
+const ASSET_MIME = {
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function sendRes(res, status, body = '', contentType = 'application/json; charset=utf-8', extraHeaders = null) {
+  if (!res || res.headersSent || res.writableEnded || res.destroyed) return;
+  try {
+    if (contentType) res.setHeader('Content-Type', contentType);
+    if (extraHeaders) {
+      for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
+    }
+    res.writeHead(status);
+    res.end(body);
+  } catch {}
+}
+
 function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
   return new Promise((resolve) => {
+    const isAllowedOrigin = (origin) => {
+      if (!origin || origin === 'null') return true;
+      return /^(https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?|app:\/\/|vscode-webview:\/\/|plugin:\/\/|file:\/\/)/i.test(origin);
+    };
+    const isTokenValid = (req, u) => {
+      const hdr = String(req.headers['x-atk-token'] || '');
+      const qry = String(u.searchParams.get('token') || '');
+      const provided = hdr || qry;
+      if (!provided || provided.length !== API_TOKEN.length) return false;
+      try {
+        return crypto.timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(API_TOKEN, 'utf8'));
+      } catch {
+        return false;
+      }
+    };
     const srv = http.createServer((req, res) => {
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      const origin = String(req.headers.origin || '');
+      if (origin && !isAllowedOrigin(origin)) {
+        sendRes(res, 403, '{"ok":false,"error":"forbidden_origin"}');
+        return;
+      }
+      if (origin) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-      res.setHeader('Access-Control-Allow-Private-Network', 'true');
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-ATK-Token');
+      if (req.method === 'OPTIONS') { sendRes(res, 204, '', ''); return; }
       try {
         const u = new URL(req.url || '/', 'http://127.0.0.1');
-        const nocache = u.searchParams.get('nocache') === '1';
+        if (u.pathname === '/atk-stats' || u.pathname === '/atk-live' || u.pathname === '/atk-quota' || u.pathname === '/atk-prefs') {
+          if (!isTokenValid(req, u)) {
+            sendRes(res, 401, '{"ok":false,"error":"unauthorized"}');
+            return;
+          }
+        }
+        let nocache = u.searchParams.get('nocache') === '1';
+        if (nocache) {
+          const nowNc = Date.now();
+          if (nowNc - lastNocacheAt < 2000) nocache = false;
+          else lastNocacheAt = nowNc;
+        }
         if (u.pathname === '/atk-stats') {
           const { json, cached } = getCachedStatsJson(u.searchParams.get('days') || '30', nocache);
-          res.setHeader('X-ATK-Cache', cached ? 'HIT' : 'MISS');
-          res.writeHead(200);
-          res.end(json);
+          sendRes(res, 200, json, 'application/json; charset=utf-8', { 'X-ATK-Cache': cached ? 'HIT' : 'MISS' });
           return;
         }
         if (u.pathname === '/atk-live') {
           const { json, cached } = getCachedLiveJson(u.searchParams.get('cid') || '', nocache);
-          res.setHeader('X-ATK-Cache', cached ? 'HIT' : 'MISS');
-          res.writeHead(200);
-          res.end(json);
+          sendRes(res, 200, json, 'application/json; charset=utf-8', { 'X-ATK-Cache': cached ? 'HIT' : 'MISS' });
           return;
         }
         if (u.pathname === '/atk-quota') {
           getCachedQuotaJson(nocache).then(({ json, cached }) => {
-            if (res.writableEnded || res.destroyed) return;
-            res.setHeader('X-ATK-Cache', cached ? 'HIT' : 'MISS');
-            res.writeHead(200);
-            res.end(json);
+            sendRes(res, 200, json, 'application/json; charset=utf-8', { 'X-ATK-Cache': cached ? 'HIT' : 'MISS' });
           }).catch((e) => {
-            if (res.writableEnded || res.destroyed) return;
-            res.writeHead(500);
-            res.end(JSON.stringify({ ok: false, error: String(e?.message || e), quotas: [] }));
+            sendRes(res, 500, JSON.stringify({ ok: false, error: String(e?.message || e), quotas: [] }));
+          });
+          return;
+        }
+        // 只读主题静态资源路由：支持按需懒加载 WebP Sprite Sheet，避免撑爆 CDP 注入脚本体积
+        if (u.pathname.startsWith('/atk-asset/') && req.method === 'GET') {
+          const parts = u.pathname.slice('/atk-asset/'.length).split('/');
+          if (parts.length !== 2) { sendRes(res, 400, '{"ok":false,"error":"invalid_asset_path"}'); return; }
+          const [themeId, fileName] = parts;
+          if (!/^[a-z0-9_-]{1,64}$/i.test(themeId) || !/^[a-z0-9._-]{1,128}\.(webp|png|jpe?g|svg|json)$/i.test(fileName)) {
+            sendRes(res, 400, '{"ok":false,"error":"invalid_asset_name"}');
+            return;
+          }
+          const baseDir = path.resolve(THEMES_DIR, themeId, 'assets');
+          const filePath = path.resolve(baseDir, fileName);
+          if (!filePath.startsWith(baseDir + path.sep) || !fs.existsSync(filePath)) {
+            sendRes(res, 404, '{"ok":false,"error":"asset_not_found"}');
+            return;
+          }
+          const ext = path.extname(fileName).toLowerCase();
+          const buf = fs.readFileSync(filePath);
+          sendRes(res, 200, buf, ASSET_MIME[ext] || 'application/octet-stream', {
+            'Cache-Control': 'public, max-age=3600',
           });
           return;
         }
@@ -595,16 +687,25 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
           if (req.method === 'POST') {
             let body = '';
             let tooLarge = false;
+            req.on('error', () => {
+              sendRes(res, 400, '{"ok":false,"error":"request_stream_error"}');
+            });
             req.on('data', (chunk) => {
+              if (tooLarge) return;
               body += chunk;
-              if (body.length > 65536) tooLarge = true;
+              if (body.length > 65536) {
+                tooLarge = true;
+                sendRes(res, 413, '{"ok":false,"error":"payload_too_large"}');
+                try { req.destroy(); } catch {}
+              }
             });
             req.on('end', () => {
-              if (tooLarge) { res.writeHead(413); res.end('{"ok":false,"error":"payload_too_large"}'); return; }
+              if (tooLarge) return;
               try {
                 const parsed = JSON.parse(body || '{}');
                 if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                  res.writeHead(400); res.end('{"ok":false,"error":"invalid_json"}'); return;
+                  sendRes(res, 400, '{"ok":false,"error":"invalid_json"}');
+                  return;
                 }
                 const payloadStr = JSON.stringify(parsed, null, 2);
                 const tmpFile = `${prefsFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
@@ -616,9 +717,9 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
                   fs.writeFileSync(prefsFile, payloadStr, 'utf8');
                 }
                 if (parsed?.state?.themeId) { _payloadFileSig = ''; _payloadCache = null; }
-                res.writeHead(200); res.end('{"ok":true}');
+                sendRes(res, 200, '{"ok":true}');
               } catch (e) {
-                res.writeHead(400); res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+                sendRes(res, 400, JSON.stringify({ ok: false, error: String(e?.message || e) }));
               }
             });
             return;
@@ -626,15 +727,14 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
           try {
             const raw = fs.existsSync(prefsFile) ? fs.readFileSync(prefsFile, 'utf8') : '{}';
             JSON.parse(raw);
-            res.writeHead(200); res.end(raw);
+            sendRes(res, 200, raw);
           } catch {
-            res.writeHead(200); res.end('{}');
+            sendRes(res, 200, '{}');
           }
           return;
         }
         if (u.pathname === '/health') {
-          res.writeHead(200);
-          res.end(JSON.stringify({
+          sendRes(res, 200, JSON.stringify({
             ok: true,
             version: VERSION,
             pid: process.pid,
@@ -645,12 +745,10 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
         }
       } catch (err) {
         logDaemon('ERROR', `HTTP handler error (${req.url}): ${err?.stack || err}`);
-        res.writeHead(500);
-        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+        sendRes(res, 500, JSON.stringify({ ok: false, error: String(err?.message || err) }));
         return;
       }
-      res.writeHead(404);
-      res.end(JSON.stringify({ ok: false, error: 'not_found' }));
+      sendRes(res, 404, JSON.stringify({ ok: false, error: 'not_found' }));
     });
     srv.on('error', (err) => {
       if (preferredPort !== 0 && retriesLeft > 0) {
@@ -680,7 +778,8 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
 //   - theme.json 缺失字段自动以默认基线补齐并打印告警，杜绝生成 undefined 无效 CSS
 const LEGACY_THEME_ID_MAP = {
   'netease-red': 'crimson-vinyl',
-  'meadow-soft': 'celadon-ink',
+  'meadow-soft': 'willow-rain',
+  'celadon-ink': 'willow-rain',
   'spring-blossom': 'violet-bloom',
   'summer-rain': 'willow-rain',
   'autumn-maple': 'autumn-grove',
@@ -694,7 +793,7 @@ function scanThemes() {
   if (!fs.existsSync(THEMES_DIR)) return { themes, extrasMap };
   const dirs = fs.readdirSync(THEMES_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   // 优先读取各主题 theme.json 中的可选 order 字段，未配置时回退默认内置顺序 + 字母序，新增主题无需改动核心代码
-  const defaultOrder = ['crimson-vinyl', 'celadon-ink', 'violet-bloom', 'willow-rain', 'autumn-grove', 'snow-sled'];
+  const defaultOrder = ['crimson-vinyl', 'violet-bloom', 'willow-rain', 'autumn-grove', 'snow-sled'];
   const readOrder = (dName) => {
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(THEMES_DIR, dName, 'theme.json'), 'utf8'));
@@ -813,7 +912,7 @@ function computePayloadFileSig() {
 
 function loadPayload() {
   const now = Date.now();
-  if (_payloadCache && (now - _lastPayloadStatAt) < 10_000) return _payloadCache;
+  if (_payloadCache && (now - _lastPayloadStatAt) < 2_500) return _payloadCache;
   _lastPayloadStatAt = now;
   const sig = computePayloadFileSig();
   if (_payloadCache && sig === _payloadFileSig) return _payloadCache;
@@ -823,7 +922,7 @@ function loadPayload() {
   const runtimeJs = fs.readFileSync(path.join(__dirname, 'runtime.js'), 'utf8');
   const { themes, extrasMap } = scanThemes();
   const basePort = statsServerPort || 18765;
-  // 预加载全部 6 套主题的动效渲染器（各主题位图均已实现按需懒解码与切走释放，无额外显存常驻，切主题零延迟且无需动态注入）
+  // 预加载全部 5 套主题的动效渲染器（各主题位图均已实现按需懒解码与切走释放，无额外显存常驻，切主题零延迟且无需动态注入）
   const extrasCode = [...extrasMap.values()].join('\n');
   const bundle = {
     version: VERSION,
@@ -833,6 +932,8 @@ function loadPayload() {
     liveUrl: `http://127.0.0.1:${basePort}/atk-live`,
     quotaUrl: `http://127.0.0.1:${basePort}/atk-quota`,
     prefsUrl: `http://127.0.0.1:${basePort}/atk-prefs`,
+    assetBaseUrl: `http://127.0.0.1:${basePort}/atk-asset`,
+    apiToken: API_TOKEN,
   };
   const bundleJson = JSON.stringify(bundle);
   const hash = crypto.createHash('sha256').update(bundleJson).update('\n').update(ambientJs).update('\n').update(extrasCode).update('\n').update(runtimeJs).digest('hex').slice(0, 16);

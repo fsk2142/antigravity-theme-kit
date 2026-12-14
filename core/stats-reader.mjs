@@ -23,7 +23,7 @@ const UUID_DB_RE = /^[0-9a-f-]{36}\.db$/i;
 const textDecoder = new TextDecoder('utf-8', { fatal: false });
 const fileCache = new Map();
 const liveSessionCache = new Map();
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 3;
 let indexLoaded = false;
 
 function getStatsIndexPath() {
@@ -79,16 +79,16 @@ function parseProto(buf) {
     const wt = tag & 7;
     if (fn <= 0 || fn > 10000) break;
     if (wt === 0) {
-      let val = 0;
-      let m = 1;
+      let val = 0n;
+      let shift64 = 0n;
       while (i < n) {
         const b = buf[i++];
-        val += (b & 0x7f) * m;
+        val |= BigInt(b & 0x7f) << shift64;
         if (!(b & 0x80)) break;
-        m *= 128;
-        if (m > 2 ** 64) return out;
+        shift64 += 7n;
+        if (shift64 > 63n) return out;
       }
-      out.set(fn, val);
+      out.set(fn, val <= 9007199254740991n ? Number(val) : val);
     } else if (wt === 2) {
       let len = 0;
       let s = 0;
@@ -125,6 +125,68 @@ function normalizeModelName(slug) {
   return s ? s.replace(/^models\//i, '') : 'Unknown Model';
 }
 
+function normalizeEpochToMs(v) {
+  if (typeof v === 'bigint') {
+    if (v >= 1_577_836_800_000_000_000n && v <= 2_524_608_000_000_000_000n) return Number(v / 1_000_000n);
+    if (v >= 1_577_836_800_000_000n && v <= 2_524_608_000_000_000n) return Number(v / 1_000n);
+    if (v >= 1_577_836_800_000n && v <= 2_524_608_000_000n) return Number(v);
+    if (v >= 1_577_836_800n && v <= 2_524_608_000n) return Number(v * 1_000n);
+    return 0;
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    if (v >= 1_577_836_800_000_000 && v <= 2_524_608_000_000_000) return Math.floor(v / 1000);
+    if (v >= 1_577_836_800_000 && v <= 2_524_608_000_000) return Math.floor(v);
+    if (v >= 1_577_836_800 && v <= 2_524_608_000) return Math.floor(v * 1000);
+  }
+  return 0;
+}
+
+function extractTimestampFromMap(map) {
+  if (!map || !(map instanceof Map)) return 0;
+  for (const [fn, v] of map.entries()) {
+    if (fn === 4 || fn === 11 || fn === 12 || fn === 19) continue;
+    const direct = normalizeEpochToMs(v);
+    if (direct > 0) return direct;
+    if (v instanceof Uint8Array && v.length >= 4 && v.length <= 24) {
+      const sub = parseProto(v);
+      const sec = sub.get(1);
+      const secMs = normalizeEpochToMs(sec);
+      if (secMs > 0) {
+        const nanos = Number(sub.get(2) || 0);
+        if (nanos >= 0 && nanos < 1_000_000_000) return secMs + Math.floor(nanos / 1_000_000);
+        return secMs;
+      }
+    }
+  }
+  return 0;
+}
+
+function extractRecordTimestampMs(top, chat, fallbackMs) {
+  const fromChat = extractTimestampFromMap(chat);
+  if (fromChat > 0) return fromChat;
+  const fromTop = extractTimestampFromMap(top);
+  if (fromTop > 0) return fromTop;
+  return fallbackMs;
+}
+
+// steps.metadata 顶层字段 1 是生成时间戳：field 1=秒，field 2=纳秒。
+// gen_metadata.idx 与 steps.idx 一一对应；这是目前在真实会话库中验证过的逐条时间来源。
+function extractStepMetadataTimestampMs(metaBuf) {
+  if (!(metaBuf instanceof Uint8Array) || metaBuf.length === 0) return 0;
+  try {
+    const meta = parseProto(metaBuf);
+    const stamp = meta.get(1);
+    if (!(stamp instanceof Uint8Array)) return 0;
+    const t = parseProto(stamp);
+    const sec = Number(t.get(1) || 0);
+    const nanos = Number(t.get(2) || 0);
+    if (!Number.isFinite(sec) || sec < 1577836800 || sec > 2524608000) return 0;
+    return sec * 1000 + (Number.isFinite(nanos) ? Math.floor(nanos / 1e6) : 0);
+  } catch {
+    return 0;
+  }
+}
+
 function parseSingleDb(dbPath, stat) {
   let walSig = '0:0';
   let effectiveMtimeMs = stat.mtimeMs;
@@ -151,12 +213,18 @@ function parseSingleDb(dbPath, stat) {
     lastModel: '',
     lastCtxTok: 0,
     models: {},
+    byDay: {},
   };
 
   let db = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true, timeout: 40 });
-    const rows = db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all();
+    let rows;
+    try {
+      rows = db.prepare('SELECT g.idx AS idx, g.data AS data, s.metadata AS stepMeta FROM gen_metadata g LEFT JOIN steps s ON s.idx = g.idx ORDER BY g.idx ASC').all();
+    } catch {
+      rows = db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all();
+    }
     for (let i = 0; i < rows.length; i += 1) {
       const top = parseProto(rows[i].data);
       const chatRaw = top.get(1);
@@ -199,6 +267,24 @@ function parseSingleDb(dbPath, stat) {
       entry.models[model].inTok += inTok;
       entry.models[model].cacheRead += cacheRead;
       entry.models[model].outTok += outTok;
+
+      const stepMs = extractStepMetadataTimestampMs(rows[i].stepMeta);
+      const recMs = stepMs > 0 ? stepMs : extractRecordTimestampMs(top, chat, effectiveMtimeMs);
+      const recDay = toLocalDateStr(recMs);
+      if (!entry.byDay[recDay]) {
+        entry.byDay[recDay] = { calls: 0, inTok: 0, cacheRead: 0, outTok: 0, thinkTok: 0, models: {} };
+      }
+      const bd = entry.byDay[recDay];
+      bd.calls += 1;
+      bd.inTok += inTok;
+      bd.cacheRead += cacheRead;
+      bd.outTok += outTok;
+      bd.thinkTok += thinkTok;
+      if (!bd.models[model]) bd.models[model] = { calls: 0, inTok: 0, cacheRead: 0, outTok: 0 };
+      bd.models[model].calls += 1;
+      bd.models[model].inTok += inTok;
+      bd.models[model].cacheRead += cacheRead;
+      bd.models[model].outTok += outTok;
     }
   } catch {
     return entry;
@@ -485,43 +571,54 @@ export function collectAntigravityStats(daysParam = 30) {
   let todayTokens = 0;
   let todayCalls = 0;
 
+  const cutoffDateStr = cutoffMs > 0 ? toLocalDateStr(cutoffMs) : '';
+  const heatmapCutoffDateStr = toLocalDateStr(heatmapCutoffMs);
+
   for (const item of parsedList) {
-    const itemTotal = item.inTok + item.cacheRead + item.outTok;
-    if (item.dateStr === todayStr) {
-      todayTokens += itemTotal;
-      todayCalls += item.calls;
-    }
-    if (item.mtimeMs >= heatmapCutoffMs) {
-      const hm = heatmapMap.get(item.dateStr) || { date: item.dateStr, totalTokens: 0, calls: 0 };
-      hm.totalTokens += itemTotal;
-      hm.calls += item.calls;
-      heatmapMap.set(item.dateStr, hm);
-    }
-    if (cutoffMs > 0 && item.mtimeMs < cutoffMs) continue;
+    const dayBuckets = (item.byDay && Object.keys(item.byDay).length > 0)
+      ? item.byDay
+      : { [item.dateStr]: { calls: item.calls, inTok: item.inTok, cacheRead: item.cacheRead, outTok: item.outTok, models: item.models } };
 
-    totalIn += item.inTok;
-    totalCache += item.cacheRead;
-    totalOut += item.outTok;
-    totalCalls += item.calls;
-    totalSessions += 1;
+    let sessionInWindow = false;
+    for (const [dayStr, b] of Object.entries(dayBuckets)) {
+      const bTotal = b.inTok + b.cacheRead + b.outTok;
+      if (dayStr === todayStr) {
+        todayTokens += bTotal;
+        todayCalls += b.calls;
+      }
+      if (dayStr >= heatmapCutoffDateStr) {
+        const hm = heatmapMap.get(dayStr) || { date: dayStr, totalTokens: 0, calls: 0 };
+        hm.totalTokens += bTotal;
+        hm.calls += b.calls;
+        heatmapMap.set(dayStr, hm);
+      }
+      if (cutoffDateStr && dayStr < cutoffDateStr) continue;
+      sessionInWindow = true;
 
-    const dRow = dailyMap.get(item.dateStr) || { date: item.dateStr, inTok: 0, cacheRead: 0, outTok: 0, totalTokens: 0, calls: 0 };
-    dRow.inTok += item.inTok;
-    dRow.cacheRead += item.cacheRead;
-    dRow.outTok += item.outTok;
-    dRow.totalTokens += itemTotal;
-    dRow.calls += item.calls;
-    dailyMap.set(item.dateStr, dRow);
+      totalIn += b.inTok;
+      totalCache += b.cacheRead;
+      totalOut += b.outTok;
+      totalCalls += b.calls;
 
-    for (const [mName, mStat] of Object.entries(item.models)) {
-      const acc = modelMap.get(mName) || { model: mName, calls: 0, inTok: 0, cacheRead: 0, outTok: 0, totalTokens: 0 };
-      acc.calls += mStat.calls;
-      acc.inTok += mStat.inTok;
-      acc.cacheRead += mStat.cacheRead;
-      acc.outTok += mStat.outTok;
-      acc.totalTokens += mStat.inTok + mStat.cacheRead + mStat.outTok;
-      modelMap.set(mName, acc);
+      const dRow = dailyMap.get(dayStr) || { date: dayStr, inTok: 0, cacheRead: 0, outTok: 0, totalTokens: 0, calls: 0 };
+      dRow.inTok += b.inTok;
+      dRow.cacheRead += b.cacheRead;
+      dRow.outTok += b.outTok;
+      dRow.totalTokens += bTotal;
+      dRow.calls += b.calls;
+      dailyMap.set(dayStr, dRow);
+
+      for (const [mName, mStat] of Object.entries(b.models || {})) {
+        const acc = modelMap.get(mName) || { model: mName, calls: 0, inTok: 0, cacheRead: 0, outTok: 0, totalTokens: 0 };
+        acc.calls += mStat.calls;
+        acc.inTok += mStat.inTok;
+        acc.cacheRead += mStat.cacheRead;
+        acc.outTok += mStat.outTok;
+        acc.totalTokens += mStat.inTok + mStat.cacheRead + mStat.outTok;
+        modelMap.set(mName, acc);
+      }
     }
+    if (sessionInWindow) totalSessions += 1;
   }
 
   const totalTokens = totalIn + totalCache + totalOut;

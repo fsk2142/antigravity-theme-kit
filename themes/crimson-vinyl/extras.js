@@ -38,7 +38,7 @@
       if (!list || !list.length) return false;
       const idx = Math.floor(((phase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 0.5)) % list.length;
       const img = list[idx];
-      if (!img || !img.complete || !img.naturalWidth) return false;
+      if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) return false;
       const drawW = drawH * (img.naturalWidth / img.naturalHeight);
       // 柔和落地阴影
       ctx.save();
@@ -75,7 +75,7 @@
         const mkNote = (sz, sc, variant, dark, alphaScale) => {
           const cv = document.createElement('canvas');
           cv.width = sz; cv.height = sz;
-          const c = cv.getContext('2d');
+          const c = cv.getContext('2d'); if (!c) return cv;
           c.translate(sz / 2, sz / 2);
           c.scale(sc, sc);
           // 柔和浅暖红/玫瑰金渐变填充 + 细红描边（通透护眼）
@@ -186,18 +186,22 @@
       parade: [
         {
           offset: 0, bounce: 2.0, tilt: 0.032,
+          directDraw: true,
           draw: (ctx, phase, d) => drawPlayerSprite(ctx, 'vinyl', phase, 40, d),
         },
         {
           offset: 48, bounce: 2.2, tilt: 0.038,
+          directDraw: true,
           draw: (ctx, phase, d) => drawPlayerSprite(ctx, 'boombox', phase + 0.8, 33, d),
         },
         {
           offset: 90, bounce: 1.9, tilt: 0.042,
+          directDraw: true,
           draw: (ctx, phase, d) => drawPlayerSprite(ctx, 'cd', phase + 1.6, 27, d),
         },
         {
           offset: 126, bounce: 2.1, tilt: 0.046,
+          directDraw: true,
           draw: (ctx, phase, d) => drawPlayerSprite(ctx, 'mp3', phase + 2.4, 22, d),
         },
       ],

@@ -14,6 +14,7 @@
   }
 
   const BUNDLE = window.__ATK_BUNDLE__;
+  const atkApiHeaders = (extra = {}) => (BUNDLE && BUNDLE.apiToken ? { ...extra, 'X-ATK-Token': BUNDLE.apiToken } : extra);
   if (!BUNDLE || !Array.isArray(BUNDLE.themes)) return;
 
   const IS_TOP_WINDOW = window.top === window;
@@ -95,7 +96,8 @@
 
   const LEGACY_THEME_ID_MAP = {
     'netease-red': 'crimson-vinyl',
-    'meadow-soft': 'celadon-ink',
+    'meadow-soft': 'willow-rain',
+    'celadon-ink': 'willow-rain',
     'spring-blossom': 'violet-bloom',
     'summer-rain': 'willow-rain',
     'autumn-maple': 'autumn-grove',
@@ -141,7 +143,7 @@
       try {
         fetch(BUNDLE.prefsUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: atkApiHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ state: readState(), settings: readSettings() }),
         }).catch(() => {});
       } catch {}
@@ -583,7 +585,7 @@ ${tokenLines}
 
   const fetchStats = async (days) => {
     try {
-      const r = await fetch(`${BUNDLE.statsUrl}?days=${encodeURIComponent(String(days))}`, { cache: 'no-store' });
+      const r = await fetch(`${BUNDLE.statsUrl}?days=${encodeURIComponent(String(days))}`, { cache: 'no-store', headers: atkApiHeaders() });
       const d = await r.json();
       lastStatsPayload = d;
       return d;
@@ -823,7 +825,7 @@ ${tokenLines}
     lastAutoQuotaProbeAt = now;
     try {
       const url = force ? `${BUNDLE.quotaUrl}?nocache=1` : BUNDLE.quotaUrl;
-      const r = await fetch(url, { cache: 'no-store' });
+      const r = await fetch(url, { cache: 'no-store', headers: atkApiHeaders() });
       if (!r.ok) return hasQuotas;
       const data = await r.json();
       if (data && data.ok && Array.isArray(data.quotas) && data.quotas.length > 0) {
@@ -854,7 +856,7 @@ ${tokenLines}
       return empty;
     }
     try {
-      const r = await fetch(`${BUNDLE.liveUrl}?cid=${encodeURIComponent(cid)}`, { cache: 'no-store' });
+      const r = await fetch(`${BUNDLE.liveUrl}?cid=${encodeURIComponent(cid)}`, { cache: 'no-store', headers: atkApiHeaders() });
       const d = await r.json();
       if (disposed || getCurrentConversationId() !== cid) return null;
       if (d && d.ok) lastLiveData = d;
@@ -2200,101 +2202,6 @@ ${tokenLines}
     drawMiniNote(26, H - 8,  0.66,  0.16, true,  true);
   };
 
-  const cdDrawBambooCorner = (ctx, W, H, d) => {
-    // 写意水墨青竹：枝干曲折交叉、竹叶疏密杂乱、深浅浓淡交错 + 飘散落叶
-    const rng = cdMkRng(233);
-    const drawBambooLeaf = (x, y, ang, len, wid, alpha, tone) => {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(ang);
-      ctx.globalAlpha *= alpha;
-      const g = ctx.createLinearGradient(0, 0, len, 0);
-      if (tone === 0) {
-        // 淡墨灰青
-        g.addColorStop(0, d ? 'rgba(148,163,184,0.62)' : 'rgba(51,65,85,0.52)');
-        g.addColorStop(1, d ? 'rgba(203,213,225,0.12)' : 'rgba(100,116,139,0.08)');
-      } else if (tone === 1) {
-        // 浓青碧竹
-        g.addColorStop(0, d ? 'rgba(52,211,153,0.68)' : 'rgba(27,94,67,0.64)');
-        g.addColorStop(0.65, d ? 'rgba(110,231,183,0.48)' : 'rgba(64,145,108,0.44)');
-        g.addColorStop(1, d ? 'rgba(167,243,208,0.14)' : 'rgba(116,198,157,0.12)');
-      } else {
-        // 浅嫩水绿
-        g.addColorStop(0, d ? 'rgba(110,231,183,0.58)' : 'rgba(82,183,136,0.54)');
-        g.addColorStop(1, d ? 'rgba(209,250,229,0.12)' : 'rgba(183,228,199,0.12)');
-      }
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.bezierCurveTo(len * 0.22, -wid, len * 0.66, -wid * 0.62, len, 0);
-      ctx.bezierCurveTo(len * 0.66, wid * 0.62, len * 0.22, wid, 0, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    };
-    const drawWildBranch = (pts, baseLen, leafGroups) => {
-      ctx.save();
-      ctx.strokeStyle = d ? 'rgba(110,231,183,0.56)' : 'rgba(45,106,79,0.54)';
-      ctx.lineWidth = 0.65 + rng() * 0.45;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      // 折节弯枝（模拟竹节微折感）
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i += 1) {
-        ctx.lineTo(pts[i][0], pts[i][1]);
-      }
-      ctx.stroke();
-      // 竹节小横痕
-      for (let i = 1; i < pts.length - 1; i += 1) {
-        const [jx, jy] = pts[i];
-        ctx.beginPath();
-        ctx.arc(jx, jy, 0.85, 0, Math.PI * 2);
-        ctx.fillStyle = d ? 'rgba(167,243,208,0.45)' : 'rgba(45,106,79,0.42)';
-        ctx.fill();
-      }
-      // 在任意节点与枝段上散落长出不规则竹叶簇
-      for (let g = 0; g < leafGroups; g += 1) {
-        const segIdx = Math.min(pts.length - 2, Math.floor(rng() * (pts.length - 1)));
-        const t = 0.18 + rng() * 0.82;
-        const x0 = pts[segIdx][0], y0 = pts[segIdx][1];
-        const x1 = pts[segIdx + 1][0], y1 = pts[segIdx + 1][1];
-        const px = x0 + (x1 - x0) * t;
-        const py = y0 + (y1 - y0) * t;
-        const segAng = Math.atan2(y1 - y0, x1 - x0);
-        const nLeaf = 1 + Math.floor(rng() * 4); // 1~4 片随机簇
-        const groupBias = (rng() - 0.5) * 1.1;
-        for (let k = 0; k < nLeaf; k += 1) {
-          const ang = segAng + groupBias + (rng() - 0.5) * 1.35;
-          const ll = baseLen * (0.52 + rng() * 0.92);
-          const wid = ll * (0.14 + rng() * 0.11);
-          const tone = rng() < 0.30 ? 0 : (rng() < 0.65 ? 1 : 2);
-          drawBambooLeaf(px + (rng() - 0.5) * 2.5, py + (rng() - 0.5) * 2.5, ang, ll, wid, 0.56 + rng() * 0.38, tone);
-        }
-      }
-      ctx.restore();
-    };
-    ctx.save();
-    ctx.globalAlpha = d ? 0.82 : 0.88;
-    // 右上角：交叉错落、弯折角度完全不同的写意青竹枝
-    drawWildBranch([[W - 116, -2], [W - 108, 12], [W - 124, 24]], 8.4, 3);
-    drawWildBranch([[W - 84, -2], [W - 96, 16], [W - 78, 32], [W - 90, 44]], 10.2, 5);
-    drawWildBranch([[W - 48, -2], [W - 58, 14], [W - 76, 22], [W - 92, 26]], 9.6, 4);
-    drawWildBranch([[W - 22, -2], [W - 38, 22], [W - 28, 42], [W - 44, 58]], 11.2, 6);
-    drawWildBranch([[W + 2, 14], [W - 20, 20], [W - 42, 36]], 9.8, 4);
-    drawWildBranch([[W + 2, 42], [W - 16, 56], [W - 30, 62], [W - 22, 78]], 8.8, 4);
-    // 随风飘散的零星小竹叶（打破边界规整感）
-    drawBambooLeaf(W - 102, 28, 2.55, 8.2, 1.5, 0.54, 2);
-    drawBambooLeaf(W - 64,  44, 1.75, 7.4, 1.4, 0.48, 0);
-    drawBambooLeaf(W - 50,  58, 2.95, 9.0, 1.6, 0.52, 1);
-    drawBambooLeaf(W - 14,  76, 2.10, 6.8, 1.3, 0.46, 2);
-    // 左下角：两枝歪斜交错的小青竹 + 1 片飘叶
-    drawWildBranch([[-2, H - 18], [14, H - 14], [28, H - 24]], 8.6, 3);
-    drawWildBranch([[8, H + 2], [18, H - 10], [34, H - 8]], 7.8, 3);
-    drawBambooLeaf(34, H - 20, -0.45, 7.2, 1.35, 0.52, 0);
-    ctx.restore();
-  };
-
   const cdDrawStippleCorners = (ctx, W, H, seed, count, colMain, colHi, d) => {
     const r = cdMkRng(seed);
     for (let i = 0; i < count; i += 1) {
@@ -2425,172 +2332,254 @@ ${tokenLines}
       ctx.lineCap = 'round';
       ctx.stroke();
       ctx.restore();
-    } else if (themeId === 'celadon-ink') {
-      const ink = d ? '212,216,221' : '20,22,24';
-      const back = cdGenRidgePts(W, 201, 2.0, 6.6, 78, boxR);
-      const front = cdGenRidgePts(W, 211, 3.0, 6.8, 72, boxR);
-      const gb = ctx.createLinearGradient(0, 0, 0, gradH);
-      gb.addColorStop(0, `rgba(${ink},${d ? 0.18 : 0.16})`);
-      gb.addColorStop(1, `rgba(${ink},0.02)`);
-      cdTraceUndulatingFill(ctx, back.pts, back.sh, W, boxR);
-      ctx.fillStyle = gb;
-      ctx.fill();
-
-      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
-      gf.addColorStop(0, `rgba(${ink},${d ? 0.30 : 0.26})`);
-      gf.addColorStop(0.6, `rgba(${ink},${d ? 0.16 : 0.14})`);
-      gf.addColorStop(1, `rgba(${ink},0.03)`);
-      cdTraceUndulatingFill(ctx, front.pts, front.sh, W, boxR);
-      ctx.fillStyle = gf;
-      ctx.fill();
-
-      ctx.save();
-      ctx.clip();
-      const r = cdMkRng(211);
-      const gn = Math.round(95 * dotScale);
-      for (let i = 0; i < gn; i += 1) {
-        const x = 6 + r() * Math.max(10, W - 12);
-        const topY = cdSampleRidgeY(front.pts, front.sh, W, x, boxR);
-        const rimY = cdTopRimY(x, W, boxR);
-        const y = topY + 0.8 + r() * Math.max(1.2, rimY - topY - 0.8);
-        ctx.fillStyle = `rgb(${ink})`;
-        ctx.globalAlpha = 0.08 + r() * 0.22;
-        ctx.beginPath();
-        ctx.arc(x, y, 0.28 + r() * 0.54, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      ctx.strokeStyle = `rgba(${ink},${d ? 0.34 : 0.28})`;
-      ctx.lineWidth = 0.7;
-      cdTraceCrestStroke(ctx, front.pts, front.sh, W, boxR);
-      ctx.stroke();
     } else if (themeId === 'violet-bloom') {
-      const ridge = cdGenRidgePts(W, 311, 2.8, 5.6, 76, boxR);
-      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
-      gf.addColorStop(0, d ? 'rgba(167,139,250,0.34)' : 'rgba(196,181,253,0.62)');
-      gf.addColorStop(1, d ? 'rgba(109,91,208,0.10)' : 'rgba(243,238,255,0.88)');
-      cdTraceUndulatingFill(ctx, ridge.pts, ridge.sh, W, boxR);
-      ctx.fillStyle = gf;
-      ctx.fill();
-      ctx.strokeStyle = d ? 'rgba(196,181,253,0.58)' : 'rgba(139,92,246,0.48)';
-      ctx.lineWidth = 0.65;
-      ctx.stroke();
+      // 双层嫩绿春日草坡 + 细密草叶 + 四瓣淡紫小野花（与工作态春日紫陌草坪 1:1 统一）
+      const xStart = Math.max(8, boxR * 0.72);
+      const xEnd = Math.max(xStart + 16, W - xStart);
+      const span = xEnd - xStart;
+      const drawHill = (baseH, amp, freq, phase, c0, c1) => {
+        ctx.beginPath();
+        ctx.moveTo(xStart, cdTopRimY(xStart, W, boxR) + 1.5);
+        for (let i = 0; i <= 48; i += 1) {
+          const t = i / 48;
+          const x = xStart + span * t;
+          const edge = Math.sin(Math.min(1, t * 8) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 8) * Math.PI * 0.5);
+          const y = cdTopRimY(x, W, boxR) - (baseH + Math.sin(t * Math.PI * freq + phase) * amp) * edge;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(xEnd, cdTopRimY(xEnd, W, boxR) + 1.5);
+        ctx.closePath();
+        const g = ctx.createLinearGradient(0, 4, 0, gradH + 1);
+        g.addColorStop(0, c0);
+        g.addColorStop(1, c1);
+        ctx.fillStyle = g;
+        ctx.fill();
+      };
+      drawHill(
+        7.4, 1.2, 3.6, 0.5,
+        d ? 'rgba(74,160,96,0.42)' : 'rgba(168,220,120,0.82)',
+        d ? 'rgba(34,92,58,0.22)' : 'rgba(217,245,186,0.86)'
+      );
+      drawHill(
+        5.0, 0.9, 5.1, 2.2,
+        d ? 'rgba(100,196,120,0.52)' : 'rgba(140,203,94,0.88)',
+        d ? 'rgba(46,125,74,0.34)' : 'rgba(200,238,162,0.92)'
+      );
 
-      ctx.strokeStyle = `rgba(255,255,255,${d ? 0.24 : 0.68})`;
-      ctx.lineWidth = 0.7;
-      cdTraceCrestStroke(ctx, ridge.pts, ridge.sh, W, boxR);
-      ctx.stroke();
-
-      const r = cdMkRng(311);
-      const cols = d ? ['#C4B5FD', '#A78BFA', '#86EFAC'] : ['#A78BFA', '#8B5CF6', '#7EC89B'];
-      const bn = Math.max(14, Math.round(74 * dotScale));
+      const r = cdMkRng(323);
+      const grassCols = d ? ['#4ADE80', '#22C55E', '#86EFAC'] : ['#65A30D', '#4D9F3C', '#84CC16'];
+      const flowerCols = d ? ['#DDD6FE', '#C4B5FD', '#E9D5FF'] : ['#8B5CF6', '#A78BFA', '#9333EA'];
+      const bn = Math.max(24, Math.round(92 * dotScale));
       ctx.lineCap = 'round';
       for (let i = 0; i < bn; i += 1) {
-        const x = 10 + (i / (bn - 1)) * Math.max(10, W - 20) + (r() - 0.5) * 4.5;
-        const base = cdSampleRidgeY(ridge.pts, ridge.sh, W, x, boxR) + 1.5;
-        const h = (2.0 + r() * 2.8) * (x < 30 || x > W - 30 ? 0.65 : 1);
-        const lean = (r() - 0.46) * 3.0 + (x < 30 ? -1.2 : x > W - 30 ? 1.2 : 0);
-        ctx.strokeStyle = cols[i % 3];
-        ctx.lineWidth = 0.45 + r() * 0.35;
-        ctx.globalAlpha = 0.34 + r() * 0.28;
+        const t = (i + 0.5) / bn;
+        const x = xStart + 6 + t * Math.max(10, span - 12) + (r() - 0.5) * 4.0;
+        const edge = Math.sin(Math.min(1, t * 8) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 8) * Math.PI * 0.5);
+        const baseY = cdTopRimY(x, W, boxR) - (4.8 + Math.sin(t * Math.PI * 5.1 + 2.2) * 0.9) * edge + 1.4;
+        const h = (3.0 + r() * 3.8) * edge;
+        const lean = (r() - 0.48) * 3.0;
+        ctx.strokeStyle = grassCols[i % grassCols.length];
+        ctx.lineWidth = 0.65 + r() * 0.35;
+        ctx.globalAlpha = 0.72;
         ctx.beginPath();
-        ctx.moveTo(x, base);
-        ctx.quadraticCurveTo(x + lean * 0.4, base - h * 0.6, x + lean, base - h);
+        ctx.moveTo(x, baseY);
+        ctx.quadraticCurveTo(x + lean * 0.4, baseY - h * 0.55, x + lean, baseY - h);
         ctx.stroke();
-        if (i % 4 === 0) {
-          ctx.fillStyle = d ? '#DDD6FE' : '#8B5CF6';
-          ctx.globalAlpha = d ? 0.48 : 0.44;
+
+        if ((i % 5 === 1 || i % 7 === 3) && edge > 0.65) {
+          const fx = x + lean;
+          const fy = baseY - h - 0.6;
+          const rad = 1.45 + r() * 0.55;
+          ctx.fillStyle = flowerCols[i % flowerCols.length];
+          ctx.globalAlpha = 0.90;
+          for (let p = 0; p < 4; p += 1) {
+            const a = (p * Math.PI) / 2 + 0.4;
+            ctx.beginPath();
+            ctx.ellipse(fx + Math.cos(a) * rad * 0.7, fy + Math.sin(a) * rad * 0.7, rad * 0.62, rad * 0.38, a, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = d ? '#FEF08A' : '#FACC15';
           ctx.beginPath();
-          ctx.arc(x + lean, base - h, 0.95 + r() * 0.65, 0, Math.PI * 2);
+          ctx.arc(fx, fy, 0.55, 0, Math.PI * 2);
           ctx.fill();
         }
       }
       ctx.globalAlpha = 1;
     } else if (themeId === 'willow-rain') {
-      const back = cdGenRidgePts(W, 401, 3.0, 5.8, 72, boxR);
-      const front = cdGenRidgePts(W, 411, 3.6, 6.2, 68, boxR);
-      const gb = ctx.createLinearGradient(0, 0, 0, gradH);
-      gb.addColorStop(0, d ? 'rgba(45,212,191,0.28)' : 'rgba(103,232,249,0.50)');
-      gb.addColorStop(1, d ? 'rgba(14,165,164,0.10)' : 'rgba(204,251,241,0.10)');
-      cdTraceUndulatingFill(ctx, back.pts, back.sh, W, boxR);
-      ctx.fillStyle = gb;
-      ctx.fill();
-
-      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
-      gf.addColorStop(0, d ? 'rgba(56,189,248,0.45)' : 'rgba(125,211,252,0.72)');
-      gf.addColorStop(1, d ? 'rgba(14,165,164,0.16)' : 'rgba(204,251,241,0.86)');
-      cdTraceUndulatingFill(ctx, front.pts, front.sh, W, boxR);
-      ctx.fillStyle = gf;
-      ctx.fill();
-      ctx.strokeStyle = d ? 'rgba(94,234,212,0.68)' : 'rgba(56,189,248,0.68)';
-      ctx.lineWidth = 0.65;
-      ctx.stroke();
-
-      ctx.save();
-      ctx.clip();
-      const r = cdMkRng(411);
-      const gn = Math.round(90 * dotScale);
-      ctx.fillStyle = '#FFFFFF';
-      for (let i = 0; i < gn; i += 1) {
-        const x = 6 + r() * Math.max(10, W - 12);
-        const topY = cdSampleRidgeY(front.pts, front.sh, W, x, boxR);
-        const rimY = cdTopRimY(x, W, boxR);
-        const y = topY + 0.8 + r() * Math.max(1.2, rimY - topY - 0.8);
-        ctx.globalAlpha = 0.24 + r() * 0.48;
+      // 温润清透的青碧双层静水 + 浮萍小荷叶与点点粉荷花苞（与工作态荷塘 1:1 统一）
+      const xStart = Math.max(8, boxR * 0.72);
+      const xEnd = Math.max(xStart + 16, W - xStart);
+      const span = xEnd - xStart;
+      const drawWaterLayer = (baseH, amp, freq, phase, c0, c1) => {
         ctx.beginPath();
-        ctx.arc(x, y, 0.28 + r() * 0.45, 0, Math.PI * 2);
+        ctx.moveTo(xStart, cdTopRimY(xStart, W, boxR) + 1.5);
+        for (let i = 0; i <= 48; i += 1) {
+          const t = i / 48;
+          const x = xStart + span * t;
+          const edge = Math.sin(Math.min(1, t * 8) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 8) * Math.PI * 0.5);
+          const y = cdTopRimY(x, W, boxR) - (baseH + Math.sin(t * Math.PI * freq + phase) * amp) * edge;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(xEnd, cdTopRimY(xEnd, W, boxR) + 1.5);
+        ctx.closePath();
+        const g = ctx.createLinearGradient(0, 4, 0, gradH + 1);
+        g.addColorStop(0, c0);
+        g.addColorStop(1, c1);
+        ctx.fillStyle = g;
         ctx.fill();
-      }
-      ctx.restore();
+      };
+      drawWaterLayer(
+        7.2, 0.75, 4.2, 0.6,
+        d ? 'rgba(45,212,191,0.28)' : 'rgba(103,232,249,0.44)',
+        d ? 'rgba(14,165,164,0.12)' : 'rgba(204,251,241,0.18)'
+      );
 
-      ctx.strokeStyle = `rgba(255,255,255,${d ? 0.42 : 0.84})`;
-      ctx.lineWidth = 0.9;
-      ctx.lineCap = 'round';
-      cdTraceCrestStroke(ctx, front.pts, front.sh, W, boxR);
-      ctx.stroke();
-    } else if (themeId === 'autumn-grove') {
-      const ridge = cdGenRidgePts(W, 511, 2.4, 6.2, 70, boxR);
-      const gf = ctx.createLinearGradient(0, 0, 0, gradH);
-      gf.addColorStop(0, d ? 'rgba(234,88,12,0.34)' : 'rgba(253,186,116,0.66)');
-      gf.addColorStop(1, d ? 'rgba(154,52,18,0.12)' : 'rgba(255,237,213,0.86)');
-      cdTraceUndulatingFill(ctx, ridge.pts, ridge.sh, W, boxR);
-      ctx.fillStyle = gf;
-      ctx.fill();
-      ctx.strokeStyle = d ? 'rgba(251,146,60,0.60)' : 'rgba(232,138,74,0.60)';
-      ctx.lineWidth = 0.65;
-      ctx.stroke();
-
-      ctx.strokeStyle = `rgba(254,243,199,${d ? 0.32 : 0.72})`;
-      ctx.lineWidth = 0.75;
-      cdTraceCrestStroke(ctx, ridge.pts, ridge.sh, W, boxR);
-      ctx.stroke();
-
-      const r = cdMkRng(511);
-      const cols = d
-        ? ['#EA6A3A', '#F59E0B', '#D94826', '#FBBF24', '#C84B24']
-        : ['#E0582E', '#EE9628', '#C63F1E', '#F2B43E', '#D86028'];
-      const ln = Math.max(12, Math.round(44 * dotScale));
-      for (let i = 0; i < ln; i += 1) {
-        const x = 14 + (i / (ln - 1)) * Math.max(10, W - 28) + (r() - 0.5) * 8;
-        const y = cdSampleRidgeY(ridge.pts, ridge.sh, W, x, boxR) + 1.5 + r() * 1.6;
-        const rot = (-35 + r() * 70 + (x < 36 ? -18 : x > W - 36 ? 18 : 0)) * (Math.PI / 180);
-        const sc = 0.36 + r() * 0.26;
+      const padCount = Math.max(4, Math.round((W / 120) * (lowSpec ? 0.7 : 1)));
+      const r = cdMkRng(419);
+      for (let i = 0; i < padCount; i += 1) {
+        const px = xStart + span * ((i + 0.35 + r() * 0.3) / padCount);
+        const py = cdTopRimY(px, W, boxR) - 6.8 + (r() - 0.5) * 1.0;
+        const pw = 6.5 + r() * 3.5;
         ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(rot);
-        ctx.scale(sc, sc);
-        ctx.fillStyle = cols[i % cols.length];
-        ctx.globalAlpha = 0.45 + r() * 0.38;
+        ctx.fillStyle = d ? '#1F8A70' : '#3DAE7E';
         ctx.beginPath();
-        ctx.moveTo(0, -4.6); ctx.lineTo(1.1, -1.8); ctx.lineTo(4.0, -2.6);
-        ctx.lineTo(2.1, -0.2); ctx.lineTo(4.2, 1.3); ctx.lineTo(1.2, 1.1);
-        ctx.lineTo(0.6, 2.6); ctx.lineTo(0, 1.8); ctx.lineTo(-0.6, 2.6);
-        ctx.lineTo(-1.2, 1.1); ctx.lineTo(-4.2, 1.3); ctx.lineTo(-2.1, -0.2);
-        ctx.lineTo(-4.0, -2.6); ctx.lineTo(-1.1, -1.8); ctx.closePath();
+        ctx.ellipse(px, py, pw, 2.1, 0, 0.18, Math.PI * 2 - 0.18);
+        ctx.lineTo(px, py);
+        ctx.closePath();
         ctx.fill();
+        ctx.strokeStyle = d ? 'rgba(167,243,208,0.40)' : 'rgba(220,252,231,0.70)';
+        ctx.lineWidth = 0.55;
+        ctx.stroke();
+        if (i % 2 === 0) {
+          ctx.fillStyle = d ? '#F9A8D4' : '#F472B6';
+          ctx.beginPath();
+          ctx.ellipse(px + pw * 0.35, py - 2.2, 2.0, 3.0, -0.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = d ? '#FCE7F3' : '#FBCFE8';
+          ctx.beginPath();
+          ctx.ellipse(px + pw * 0.35, py - 2.6, 1.0, 2.0, -0.15, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
+
+      drawWaterLayer(
+        5.2, 0.55, 3.1, 2.3,
+        d ? 'rgba(56,189,248,0.34)' : 'rgba(76,181,174,0.44)',
+        d ? 'rgba(13,148,136,0.22)' : 'rgba(153,246,228,0.68)'
+      );
+
+      ctx.beginPath();
+      for (let i = 0; i <= 48; i += 1) {
+        const t = i / 48;
+        const x = xStart + span * t;
+        const edge = Math.sin(Math.min(1, t * 8) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 8) * Math.PI * 0.5);
+        const y = cdTopRimY(x, W, boxR) - (5.2 + Math.sin(t * Math.PI * 3.1 + 2.3) * 0.55) * edge;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = d ? 'rgba(204,251,241,0.46)' : 'rgba(255,255,255,0.82)';
+      ctx.lineWidth = 0.9;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    } else if (themeId === 'autumn-grove') {
+      // 深褐泥底 + 3 层密实错落的红枫/银杏/橡树叶/小橡果落叶地毯（与工作态秋林落叶毯 1:1 统一）
+      const xStart = Math.max(8, boxR * 0.72);
+      const xEnd = Math.max(xStart + 16, W - xStart);
+      const span = xEnd - xStart;
+
+      ctx.beginPath();
+      ctx.moveTo(xStart, cdTopRimY(xStart, W, boxR) + 1.5);
+      for (let i = 0; i <= 48; i += 1) {
+        const t = i / 48;
+        const x = xStart + span * t;
+        const edge = Math.sin(Math.min(1, t * 9) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 9) * Math.PI * 0.5);
+        const mound = 5.4 + Math.sin(t * Math.PI * 4.5 + 0.5) * 1.4 + Math.sin(t * Math.PI * 11 + 1.2) * 0.7;
+        ctx.lineTo(x, cdTopRimY(x, W, boxR) - mound * edge);
+      }
+      ctx.lineTo(xEnd, cdTopRimY(xEnd, W, boxR) + 1.5);
+      ctx.closePath();
+      const ug = ctx.createLinearGradient(0, 4, 0, gradH + 1);
+      if (d) {
+        ug.addColorStop(0, 'rgba(138,52,20,0.72)');
+        ug.addColorStop(1, 'rgba(72,26,12,0.86)');
+      } else {
+        ug.addColorStop(0, 'rgba(186,88,36,0.58)');
+        ug.addColorStop(1, 'rgba(128,50,18,0.72)');
+      }
+      ctx.fillStyle = ug;
+      ctx.fill();
+
+      const drawLeaf = (lx, ly, sc, rot, kind, col, veinCol, alpha) => {
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(rot);
+        ctx.scale(sc, sc);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        if (kind === 0) {
+          ctx.moveTo(0, -5.8);
+          ctx.lineTo(1.3, -2.2); ctx.lineTo(4.8, -3.1); ctx.lineTo(2.4, -0.3);
+          ctx.lineTo(5.0, 1.6); ctx.lineTo(1.5, 1.4); ctx.lineTo(0.8, 3.3);
+          ctx.lineTo(0, 2.3); ctx.lineTo(-0.8, 3.3); ctx.lineTo(-1.5, 1.4);
+          ctx.lineTo(-5.0, 1.6); ctx.lineTo(-2.4, -0.3); ctx.lineTo(-4.8, -3.1);
+          ctx.lineTo(-1.3, -2.2);
+        } else if (kind === 1) {
+          ctx.moveTo(0, 3.2);
+          ctx.quadraticCurveTo(-4.6, 0.2, -3.8, -3.4);
+          ctx.quadraticCurveTo(-1.2, -4.6, -0.3, -2.4);
+          ctx.lineTo(0, -3.2);
+          ctx.lineTo(0.3, -2.4);
+          ctx.quadraticCurveTo(1.2, -4.6, 3.8, -3.4);
+          ctx.quadraticCurveTo(4.6, 0.2, 0, 3.2);
+        } else if (kind === 2) {
+          ctx.moveTo(0, -5.2);
+          ctx.bezierCurveTo(3.4, -3.2, 3.6, 2.2, 0, 4.4);
+          ctx.bezierCurveTo(-3.6, 2.2, -3.4, -3.2, 0, -5.2);
+        } else {
+          ctx.arc(0, 0.8, 2.6, 0, Math.PI * 2);
+        }
+        ctx.closePath();
+        ctx.fill();
+        if (kind !== 3 && veinCol) {
+          ctx.strokeStyle = veinCol;
+          ctx.lineWidth = 0.55;
+          ctx.beginPath();
+          ctx.moveTo(0, 2.6);
+          ctx.lineTo(0, -3.6);
+          ctx.stroke();
+        } else if (kind === 3) {
+          ctx.fillStyle = '#5c2d16';
+          ctx.beginPath();
+          ctx.ellipse(0, -1.3, 2.7, 1.35, 0, Math.PI, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      };
+
+      const r = cdMkRng(517);
+      const pal = d
+        ? ['#DC4A26', '#EA6A2A', '#EAB308', '#F59E0B', '#B93518', '#D97706', '#FBBF24']
+        : ['#C93B1D', '#E05A24', '#E6A117', '#F2B830', '#A82E16', '#D4681E', '#EB8424'];
+      const vein = d ? 'rgba(255,235,190,0.45)' : 'rgba(120,40,12,0.35)';
+      const count = Math.max(48, Math.round(136 * dotScale));
+      for (let pass = 0; pass <= 2; pass += 1) {
+        for (let i = 0; i < count; i += 1) {
+          const t = (i + (r() - 0.5) * 0.9) / count;
+          if (t < 0.015 || t > 0.985) continue;
+          const x = xStart + span * t;
+          const edge = Math.sin(Math.min(1, t * 9) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 9) * Math.PI * 0.5);
+          const mound = (5.4 + Math.sin(t * Math.PI * 4.5 + 0.5) * 1.4 + Math.sin(t * Math.PI * 11 + 1.2) * 0.7) * edge;
+          const rimY = cdTopRimY(x, W, boxR);
+          const yFrac = pass === 0 ? (0.35 + r() * 0.55) : (pass === 1 ? (0.55 + r() * 0.50) : (0.75 + r() * 0.35));
+          const y = rimY - mound * yFrac + (pass === 0 ? 1.2 : 0.2);
+          const kind = (i + pass * 3) % 9 === 0 ? 3 : ((i + pass) % 3);
+          const sc = (0.62 + r() * 0.36) * (pass === 2 ? 1.05 : 0.92);
+          const rot = (r() - 0.5) * 2.4;
+          drawLeaf(x, y, sc, rot, kind, pal[(i + pass * 2) % pal.length], vein, pass === 0 ? 0.85 : 0.96);
+        }
+      }
+      ctx.globalAlpha = 1;
     } else {
       // crimson-vinyl 及默认兜底：柔波声浪弧沿 & 丝绸五线谱
       const ridge = cdGenRidgePts(W, 111, 2.8, 6.0, 76, boxR);
@@ -2860,11 +2849,6 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
       cdDrawIceCrack(ctx, [[11, H - 10], [15, H - 18], [20, H - 24]], d, 0.70);
       cdDrawIceCrack(ctx, [[12, H - 2], [16, H - 10], [23, H - 18], [28, H - 24]], d, 0.82);
       cdDrawStippleCorners(ctx, W, H, 619, Math.round(160 * dotScale), d ? '#A5D0FC' : '#74AEED', '#FFFFFF', d);
-    } else if (themeId === 'celadon-ink') {
-      drawCornerGlow(W, 0, 148, d ? '110,231,183' : '116,198,157', d ? 0.20 : 0.24);
-      drawCornerGlow(0, H, 92, d ? '110,231,183' : '116,198,157', d ? 0.14 : 0.18);
-      cdDrawBambooCorner(ctx, W, H, d);
-      cdDrawStippleCorners(ctx, W, H, 219, Math.round(125 * dotScale), d ? '#6EE7B7' : '#40916C', d ? '#D4D8DD' : '#334155', d);
     } else if (themeId === 'violet-bloom') {
       drawCornerGlow(W, 0, 150, '196,181,253', d ? 0.24 : 0.30);
       drawCornerGlow(0, H, 92, '196,181,253', d ? 0.18 : 0.22);
@@ -3471,7 +3455,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
 
   // 从固定端口 daemon 恢复持久化的主题与开关偏好（解决 Antigravity 每次重启随机端口导致 localStorage 丢失）
   if (BUNDLE.prefsUrl) {
-    fetch(BUNDLE.prefsUrl, { cache: 'no-store' })
+    fetch(BUNDLE.prefsUrl, { cache: 'no-store', headers: atkApiHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((saved) => {
         if (disposed || userMutatedPrefs || !saved || typeof saved !== 'object') return;

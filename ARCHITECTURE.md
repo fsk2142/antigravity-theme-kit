@@ -69,7 +69,7 @@ antigravity-theme-kit/
   - `workspaceIconOpenSvg` / `workspaceIconClosedSvg`：侧边栏工作区文件夹展开/折叠双态 SVG，由 `core/runtime.js` 自动注入 `--atk-ws-icon-open` / `--atk-ws-icon-closed`。
   - `runningIconSvg`：侧边栏运行中会话/子 Agent 旋转指示图标，由 `core/runtime.js` 统一同步。
 - **统一巡游引擎 (`core/ambient.js` v3.0.0)**：
-  - `spec.parade`：全部 6 套主题共用同一巡游框架，严格归一化身高（领队 ~35px / 随从 ~22px），支持多锚点（主窗口 + 全部子 Agent `.surface-composer` 独立运行）与 28px 左右边缘淡入淡出。
+  - `spec.parade`：全部 5 套主题共用同一巡游框架，严格归一化身高（领队 ~35px / 随从 ~22px），支持多锚点（主窗口 + 全部子 Agent `.surface-composer` 独立运行）与 28px 左右边缘淡入淡出。
   - `spec.drawFootprint`：仅在小队最末尾身后留下迷你逐渐消隐脚印（领队与随从之间不加脚印）。
 - **全主题共享交互 (`core/base.css`)**：
   - 发送/停止键 `▶ / ❚❚` 样式覆盖主对话框与子 Agent `.surface-composer`，配色自动跟随 `--atk-accent`；通用微交互（侧栏选中条、工具调用呼吸边、点赞弹跳等）全主题共享。

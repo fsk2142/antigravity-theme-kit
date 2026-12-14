@@ -42,6 +42,24 @@ function isPidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
+function isOurDaemonPid(pid) {
+  if (!isPidAlive(pid)) return false;
+  try {
+    if (process.platform === 'win32') {
+      const out = execFileSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction SilentlyContinue).CommandLine`,
+      ], { encoding: 'utf8', timeout: 3000, windowsHide: true }).trim();
+      return /daemon\.mjs/i.test(out);
+    }
+    const cmdlinePath = `/proc/${pid}/cmdline`;
+    if (fs.existsSync(cmdlinePath)) {
+      return /daemon\.mjs/i.test(fs.readFileSync(cmdlinePath, 'utf8'));
+    }
+  } catch {}
+  return false;
+}
+
 function readDaemonPid() {
   try {
     if (!fs.existsSync(PID_FILE)) return null;
@@ -80,7 +98,7 @@ function stopDaemon() {
   } catch {}
 
   const pid = readDaemonPid();
-  if (pid && isPidAlive(pid)) {
+  if (pid && isOurDaemonPid(pid)) {
     try { process.kill(pid, 'SIGTERM'); } catch {}
     // 等待旧守护进程真正退出并释放本地 18765 端口，避免新进程回退随机端口导致底栏遥测失联显示「待机中」
     const deadline = Date.now() + 1800;
@@ -126,7 +144,9 @@ function writeStartupVbs() {
     'Loop',
     '',
   ].join('\r\n');
-  fs.writeFileSync(STARTUP_VBS, vbs, 'utf8');
+  // 使用 UTF-16LE + BOM 写入，防止中文用户名路径在 Windows WSH 中乱码
+  const u16 = Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(vbs, 'utf16le')]);
+  fs.writeFileSync(STARTUP_VBS, u16);
   return true;
 }
 
@@ -226,7 +246,7 @@ function syncBundledThemes(srcThemesDir, dstThemesDir) {
   const allSrcDirs = fs.readdirSync(srcThemesDir, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name);
-  const hasRenamedThemes = allSrcDirs.some((n) => ['crimson-vinyl', 'celadon-ink', 'violet-bloom', 'willow-rain', 'autumn-grove', 'snow-sled'].includes(n));
+  const hasRenamedThemes = allSrcDirs.some((n) => ['crimson-vinyl', 'violet-bloom', 'willow-rain', 'autumn-grove', 'snow-sled'].includes(n));
   const nextBundled = hasRenamedThemes ? allSrcDirs.filter((n) => !LEGACY_THEME_DIRS.has(n)) : allSrcDirs;
 
   // 若本地源码目录覆盖安装了新名主题，顺手清理旧名主题目录防止重复注册
@@ -236,10 +256,7 @@ function syncBundledThemes(srcThemesDir, dstThemesDir) {
       if (fs.existsSync(legacyDst)) {
         try { fs.rmSync(legacyDst, { recursive: true, force: true }); } catch {}
       }
-      const legacySrc = path.join(srcThemesDir, legacyName);
-      if (fs.existsSync(legacySrc)) {
-        try { fs.rmSync(legacySrc, { recursive: true, force: true }); } catch {}
-      }
+      // 仅清理安装目录中的旧名主题，不修改源码仓库目录
     }
   }
 
@@ -286,13 +303,13 @@ function startDaemonDetached() {
       cwd: INSTALL_DIR, detached: true, stdio: 'ignore', windowsHide: true,
     });
     child.unref();
-    const deadline = Date.now() + 2500;
+    const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
       const pid = readDaemonPid();
-      if (pid && isPidAlive(pid)) return pid;
-      sleepSync(100);
+      if (pid && isOurDaemonPid(pid)) return pid;
+      sleepSync(120);
     }
-    return readDaemonPid() || child.pid;
+    return readDaemonPid() || null;
   }
 
   const daemonPath = path.join(INSTALL_DIR, 'core', 'daemon.mjs');
@@ -329,6 +346,11 @@ function cmdInstall() {
   if (fs.existsSync(path.join(__dirname, 'package.json'))) {
     fs.copyFileSync(path.join(__dirname, 'package.json'), path.join(INSTALL_DIR, 'package.json'));
   }
+  // 复制 install.mjs 到安装目录，确保即使删掉源码仓库也能执行卸载/状态检查
+  try {
+    const selfDst = path.join(INSTALL_DIR, 'install.mjs');
+    if (path.resolve(__filename) !== path.resolve(selfDst)) fs.copyFileSync(__filename, selfDst);
+  } catch {}
   const nativePlugin = installNativeSidecarPlugin();
   const startupInstalled = writeStartupVbs();
   const shortcuts = patchWindowsShortcuts();
@@ -377,6 +399,8 @@ function cmdUninstall() {
   const nativePluginRemoved = uninstallNativeSidecarPlugin();
   const restoredShortcuts = restoreWindowsShortcuts();
   if (STARTUP_VBS && fs.existsSync(STARTUP_VBS)) { try { fs.unlinkSync(STARTUP_VBS); } catch {} }
+  const statsIdx = path.join(os.homedir(), '.gemini', 'antigravity', '.atk-stats-index.json');
+  if (fs.existsSync(statsIdx)) { try { fs.unlinkSync(statsIdx); } catch {} }
   if (fs.existsSync(INSTALL_DIR)) { try { fs.rmSync(INSTALL_DIR, { recursive: true, force: true }); } catch {} }
   console.log(JSON.stringify({
     ok: true, action: 'uninstall', version: VERSION,

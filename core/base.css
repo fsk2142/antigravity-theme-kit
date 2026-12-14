@@ -1056,7 +1056,7 @@ html[data-atk-streaming="1"] .atk-qc-core.atk-icon-sway {
   display: block;
 }
 
-/* 侧栏选中态主题竖条（全部 6 主题通用） */
+/* 侧栏选中态主题竖条（全部 5 主题通用） */
 html[data-atk-mode]:not(#__atk_s) :is(
   .agy-sidebar-row[data-selected="true"],
   [data-testid="conversation-row-sidebar"][data-selected="true"],
@@ -1084,7 +1084,7 @@ html[data-atk-mode]:not(#__atk_s) [data-side-panel-strip] [data-tab-id][data-act
   box-shadow: inset 0 -2px 0 var(--atk-accent, var(--primary, #1A73E8)) !important;
 }
 
-/* 位点 6：侧栏工作区文件夹双态图标（全部 6 主题声明式驱动） */
+/* 位点 6：侧栏工作区文件夹双态图标（全部 5 主题声明式驱动） */
 html[data-atk-mode][data-atk-ws-vinyl="1"]:not(#__atk_s) [data-atk-ws-icon="open"],
 html[data-atk-mode][data-atk-ws-vinyl="1"]:not(#__atk_s) [data-atk-ws-icon="closed"] {
   background-repeat: no-repeat !important;
@@ -1110,7 +1110,7 @@ html[data-atk-mode][data-atk-ws-vinyl="1"]:not(#__atk_s) svg[data-atk-ws-icon="c
   opacity: 0 !important;
 }
 
-/* 位点 7：侧栏运行中会话 / 子 Agent 旋转图标 + 左侧呼吸条（全部 6 主题通用） */
+/* 位点 7：侧栏运行中会话 / 子 Agent 旋转图标 + 左侧呼吸条（全部 5 主题通用） */
 html[data-atk-mode][data-atk-sidebar-eq="1"]:not(#__atk_s) [data-atk-now-playing="1"] {
   position: relative;
   animation: atk-playing-pulse 1.6s ease-in-out infinite;
