@@ -339,16 +339,10 @@
       // 1) 极柔和的顶边雪天氛围渐变（向上完全透明羽化，无任何硬框）
       if (snowSys.weather !== 'clear') {
         const hazeA = snowSys.weather === 'heavy' ? (d ? 0.14 : 0.18) : (d ? 0.07 : 0.09);
-        const skyKey = `${snowSys.weather}|${d ? 'd' : 'l'}|${Math.round(groundY)}`;
-        if (snowSys._skyKey !== skyKey || !snowSys._skyGrad) {
-          snowSys._skyKey = skyKey;
-          const skyGrad = ctx.createLinearGradient(0, 0, 0, groundY);
-          skyGrad.addColorStop(0, 'rgba(186,230,253,0)');
-          skyGrad.addColorStop(0.55, d ? `rgba(147,197,253,${(hazeA * 0.45).toFixed(3)})` : `rgba(219,234,254,${(hazeA * 0.55).toFixed(3)})`);
-          skyGrad.addColorStop(1, d ? `rgba(147,197,253,${hazeA.toFixed(3)})` : `rgba(191,219,254,${hazeA.toFixed(3)})`);
-          snowSys._skyGrad = skyGrad;
-        }
-        const skyG = snowSys._skyGrad;
+        const skyG = ctx.createLinearGradient(0, 0, 0, groundY);
+        skyG.addColorStop(0, 'rgba(186,230,253,0)');
+        skyG.addColorStop(0.55, d ? `rgba(147,197,253,${(hazeA * 0.45).toFixed(3)})` : `rgba(219,234,254,${(hazeA * 0.55).toFixed(3)})`);
+        skyG.addColorStop(1, d ? `rgba(147,197,253,${hazeA.toFixed(3)})` : `rgba(191,219,254,${hazeA.toFixed(3)})`);
         ctx.fillStyle = skyG;
         ctx.fillRect(0, 0, w, groundY);
       }
@@ -883,7 +877,6 @@
         snowSys.bursts = [];
         snowSys._snowGrad = null;
         snowSys._fgGrad = null;
-        snowSys._skyGrad = null;
         delete window.__ATK_SNOW_STATUS__;
       },
       sceneDirector: {

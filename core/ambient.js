@@ -147,27 +147,20 @@
   const findWorkingComposers = () => {
     const found = [];
     const seen = new Set();
-    // 只在少量输入框容器内查找停止键，避免空闲时每 2.5s 对整个文档跑多组属性子串选择器
-    const boxes = document.querySelectorAll(COMPOSER_SEL);
-    for (let b = 0; b < boxes.length; b += 1) {
-      const box = boxes[b];
-      let btns = box.querySelectorAll('button[data-testid="input-cancel-button"]');
-      if (btns.length === 0) btns = box.querySelectorAll(STOP_BTN_SEL);
-      for (let i = 0; i < btns.length; i += 1) {
-        const btn = btns[i];
-        if (btn.closest?.('[data-atk-owned="1"]') || btn.disabled) continue;
-        const r = btn.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
-        const owner = btn.closest?.(COMPOSER_SEL);
-        if (owner !== box) continue;
-        if (!seen.has(box)) {
-          const br = box.getBoundingClientRect();
-          if (br.width >= 120 && br.height >= 20 && br.bottom > 0 && br.top < window.innerHeight) {
-            seen.add(box);
-            found.push(box);
-          }
+    let btns = document.querySelectorAll('button[data-testid="input-cancel-button"]');
+    if (btns.length === 0) btns = document.querySelectorAll(STOP_BTN_SEL);
+    for (let i = 0; i < btns.length; i += 1) {
+      const btn = btns[i];
+      if (btn.closest?.('[data-atk-owned="1"]') || btn.disabled) continue;
+      const r = btn.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const box = btn.closest?.(COMPOSER_SEL);
+      if (box && !seen.has(box)) {
+        const br = box.getBoundingClientRect();
+        if (br.width >= 120 && br.height >= 20 && br.bottom > 0 && br.top < window.innerHeight) {
+          seen.add(box);
+          found.push(box);
         }
-        break;
       }
     }
     const getMainVisibleComposer = () => {
@@ -179,11 +172,7 @@
     };
 
     if (found.length === 0) {
-      let spinner = document.querySelector('[data-testid="agent-loading"]');
-      if (!spinner) {
-        const bubbles = document.querySelectorAll('[data-testid="agent-message-bubble"]');
-        if (bubbles.length > 0) spinner = bubbles[bubbles.length - 1].querySelector('[data-testid="status-loading-spinner"]');
-      }
+      const spinner = document.querySelector('[data-testid="agent-loading"], [data-testid="agent-message-bubble"] [data-testid="status-loading-spinner"]');
       if (spinner) {
         const sr = spinner.getBoundingClientRect();
         if (sr.width > 0 && sr.height > 0) {
@@ -195,8 +184,7 @@
 
     // 信号 3：后台任务/子任务运行中
     // 避开全量聊天区 <span> 截断问题：1) 仅扫描输入框紧邻上方兄弟条带；2) 倒序扫描全局轻量控件/状态栏，排除对话气泡防误报
-    // 空闲时每 2 次 sync（约 5s）扫描一次；停止键/spinner 快路径仍每轮执行，不影响生成态切换速度
-    if (found.length === 0 && ((findWorkingComposers._bgScanTick = ((findWorkingComposers._bgScanTick || 0) + 1) % 2) === 1)) {
+    if (found.length === 0) {
       const ZERO_TASK_RE = /(?:(?:^|\s)0\s*(?:个|tasks?|background)|已完成|completed|finished)/i;
       const BG_TASK_RE = /(?:[1-9]\d*\s*(?:个(?:后台|子)任务(?:正在运行|运行中)?|个任务(?:正在运行|运行中)|个后台进程|tasks?\s*(?:running|in\s+background)|background\s+tasks?(?:\s+running)?|running\s+tasks?)|(?:后台任务|子任务)(?:正在运行|运行中)|正在后台运行|后台运行中|running\s+in\s+background)/i;
       const CHAT_BUBBLE_SEL = '[data-atk-owned="1"], [data-testid="agent-message-bubble"], [data-testid="user-message-bubble"], .agy-user-bubble, .prose, pre, code, aside, nav, [role="navigation"], [data-testid*="sidebar" i]';

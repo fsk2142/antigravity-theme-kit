@@ -237,10 +237,7 @@ html[data-atk-composer-focused="1"] .atk-composer-corner-art {
   display: block;
 }
 html[data-atk-holiday-yield="1"][data-atk-official-holiday="1"] #atk-ambient-canvas { z-index: 18 !important; }
-html[data-atk-switching="1"] :is(.agy-card, .bg-sidebar, .surface-composer, .surface-composer-card, .atk-dock-bar, .atk-settings-panel, .atk-stats-modal, .atk-stats-backdrop, .atk-live-card),
-html[data-atk-switching="1"] :is(.agy-card, .bg-sidebar, .surface-composer, .surface-composer-card, .atk-dock-bar, .atk-settings-panel, .atk-stats-modal, .atk-stats-backdrop, .atk-live-card) *,
-html[data-atk-switching="1"] :is(.agy-card, .bg-sidebar, .surface-composer, .surface-composer-card, .atk-dock-bar, .atk-settings-panel, .atk-stats-modal, .atk-stats-backdrop, .atk-live-card) *::before,
-html[data-atk-switching="1"] :is(.agy-card, .bg-sidebar, .surface-composer, .surface-composer-card, .atk-dock-bar, .atk-settings-panel, .atk-stats-modal, .atk-stats-backdrop, .atk-live-card) *::after { transition: none !important; }
+html[data-atk-switching="1"] *, html[data-atk-switching="1"] *::before, html[data-atk-switching="1"] *::after { transition: none !important; }
 html[data-atk-modal-open="1"] .atk-live-card { opacity: 0 !important; pointer-events: none !important; }
 html[data-atk-sidebar-eq="0"] .atk-running-icon { display: none !important; }
 html[data-atk-live-pill="0"] .atk-live-pill { display: none !important; }
