@@ -1,5 +1,5 @@
 /**
- * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.0.0)
+ * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.1.0)
  *
  * 职责：
  *   1. 管理多套可插拔主题（themes/<id>/theme.json + 可选 extras.css / extras.js）
@@ -14,6 +14,7 @@
   }
 
   const BUNDLE = window.__ATK_BUNDLE__;
+  const KIT_VERSION = String((BUNDLE && BUNDLE.version) || '1.1.0');
   const atkApiHeaders = (extra = {}) => (BUNDLE && BUNDLE.apiToken ? { ...extra, 'X-ATK-Token': BUNDLE.apiToken } : extra);
   if (!BUNDLE || !Array.isArray(BUNDLE.themes)) return;
 
@@ -32,23 +33,150 @@
   const PALETTE_ICON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="atk_gp_bg" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F7DFB8"/><stop offset="55%" stop-color="#E4B87E"/><stop offset="100%" stop-color="#C68E4D"/></linearGradient><linearGradient id="atk_gp_hi" x1="5" y1="4" x2="18" y2="14" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient></defs><path d="M12 3 C6.7 3 2.8 6.9 2.8 12 C2.8 17 6.8 20.8 11.7 20.8 C13.5 20.8 14.7 19.6 14.7 18.1 C14.7 17.3 14.3 16.7 14.3 16.1 C14.3 15.3 15 14.7 15.9 14.7 H17.7 C20.1 14.7 21.2 12.9 21.2 10.8 C21.2 6.4 17.1 3 12 3 Z" fill="url(#atk_gp_bg)" stroke="#A9743A" stroke-width="0.9"/><path d="M12 3.8 C7.3 3.8 3.7 7.2 3.7 11.8 C3.7 13.8 4.4 15.6 5.6 17 C4.9 14.9 5.2 11.8 7.5 9.2 C10.3 6.1 15.1 5.1 19.2 6.8 C17.6 4.9 15 3.8 12 3.8 Z" fill="url(#atk_gp_hi)"/><circle cx="7.7" cy="10.4" r="1.65" fill="#EC4141"/><circle cx="7.2" cy="9.9" r="0.5" fill="#FFFFFF" opacity="0.75"/><circle cx="11.3" cy="7.5" r="1.65" fill="#F59E0B"/><circle cx="10.8" cy="7.0" r="0.5" fill="#FFFFFF" opacity="0.75"/><circle cx="15.3" cy="8.3" r="1.65" fill="#22A06B"/><circle cx="14.8" cy="7.8" r="0.5" fill="#FFFFFF" opacity="0.75"/><circle cx="17.2" cy="11.6" r="1.5" fill="#6D5BD0"/><circle cx="16.7" cy="11.1" r="0.45" fill="#FFFFFF" opacity="0.75"/><circle cx="10.2" cy="16.2" r="1.35" fill="#FFFFFF" fill-opacity="0.72" stroke="#B27D42" stroke-width="0.7"/></svg>';
   const STATS_ICON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2.8" y="3.5" width="18.4" height="17" rx="4.2" fill="color-mix(in srgb, var(--atk-accent, var(--primary, #3B82F6)) 14%, transparent)" stroke="var(--atk-accent, var(--primary, #3B82F6))" stroke-opacity="0.72" stroke-width="1.15"/><path d="M5.5 4.4 H18.5" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="0.8" stroke-linecap="round"/><rect x="6" y="13" width="2.8" height="5.2" rx="1.1" fill="color-mix(in srgb, var(--atk-accent, var(--primary, #3B82F6)) 52%, #FFFFFF)"/><rect x="10.6" y="10" width="2.8" height="8.2" rx="1.1" fill="var(--atk-accent, var(--primary, #3B82F6))"/><rect x="15.2" y="7.2" width="2.8" height="11" rx="1.1" fill="var(--atk-accent-deep, var(--atk-accent, #1D4ED8))"/><path d="M6.6 10.6 L11.4 8.0 L17.2 5.7" stroke="var(--atk-gold, #F59E0B)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17.2" cy="5.7" r="1.25" fill="#FDE68A" stroke="var(--atk-gold, #D97706)" stroke-width="0.65"/></svg>';
 
+  // 原生反重力主题元信息（保留宿主原生浅/暗底色，提供反重力星环图标与星蓝强调色）
+  const ATK_NATIVE_THEME_META = {
+    id: 'native',
+    name: '原生反重力',
+    description: '纯净原生白/暗黑底色 + 反重力星环图标与失重星环星芒飘浮特效',
+    iconMotion: 'sway',
+    light: {
+      bg0: '#FFFFFF', bg1: '#F8FAFC', bg2: '#F1F5F9', bg3: '#E8EEF5', bg4: '#DDE6F0',
+      sidebar: '#F8FAFC', sidebarActive: '#E8F0FE', card: '#FFFFFF', popover: '#FFFFFF',
+      bubble: '#EFF6FF', bubbleHi: '#E8F0FE',
+      composerBg: '#FFFFFF', composerBorder: 'rgba(26, 115, 232, 0.18)',
+      composerBezel: 'rgba(26, 115, 232, 0.04)', composerBezelEdge: 'rgba(26, 115, 232, 0.09)', composerHighlight: 'rgba(255, 255, 255, 0.92)',
+      border1: '#E2E8F0', border2: '#CBD5E1', border3: '#94A3B8', border4: '#64748B',
+      text1: '#0F172A', text2: '#334155', text3: '#475569', text4: '#64748B', text5: '#94A3B8',
+      accent: '#1A73E8', accentDeep: '#1557B0', accentHover: '#1765CC', accentLink: '#1A73E8',
+      accentSoft: 'rgba(26, 115, 232, 0.10)', accentSoftAlpha: 'rgba(26, 115, 232, 0.14)',
+      scrollbar: 'rgba(26, 115, 232, 0.28)', codeInline: '#F1F5F9', codeBlock: '#F8FAFC', codeBanner: '#F1F5F9',
+      gold: '#D97706', chartCache: '#1A73E8', chartUncached: '#3B82F6', chartOutput: '#0D9488',
+      hm0: '#F1F5F9', hm1: '#DBEAFE', hm2: '#BFDBFE', hm3: '#93C5FD', hm4: '#60A5FA', hm5: '#3B82F6', hm6: '#1A73E8', hm7: '#1557B0'
+    },
+    dark: {
+      bg0: '#0F131C', bg1: '#151A26', bg2: '#1C2333', bg3: '#242D40', bg4: '#2D374E',
+      sidebar: '#121621', sidebarActive: '#1E273B', card: '#161C29', popover: '#1B2232',
+      bubble: '#1A2438', bubbleHi: '#22304C',
+      composerBg: '#181E2C', composerBorder: 'rgba(138, 180, 248, 0.24)',
+      composerBezel: 'rgba(76, 139, 245, 0.06)', composerBezelEdge: 'rgba(138, 180, 248, 0.10)', composerHighlight: 'rgba(255, 255, 255, 0.05)',
+      border1: '#232B3D', border2: '#2E3850', border3: '#3E4B68', border4: '#526284',
+      text1: '#F1F5F9', text2: '#CBD5E1', text3: '#94A3B8', text4: '#7C8BA1', text5: '#64748B',
+      accent: '#2F6CE0', accentDeep: '#2563EB', accentHover: '#2459C7', accentLink: '#8AB4F8',
+      accentSoft: 'rgba(76, 139, 245, 0.18)', accentSoftAlpha: 'rgba(76, 139, 245, 0.22)',
+      scrollbar: 'rgba(138, 180, 248, 0.34)', codeInline: '#1E2638', codeBlock: '#131824', codeBanner: '#1A2130',
+      gold: '#F5B841', chartCache: '#4C8BF5', chartUncached: '#60A5FA', chartOutput: '#2DD4BF',
+      hm0: '#1A2130', hm1: '#1D2944', hm2: '#23365E', hm3: '#2B457E', hm4: '#3557A4', hm5: '#3B78E7', hm6: '#4C8BF5', hm7: '#8AB4F8'
+    },
+    iconSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><defs><linearGradient id="ag_core" x1="6" y1="5" x2="18" y2="19" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#93C5FD"/><stop offset="48%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient><linearGradient id="ag_ring" x1="3" y1="15" x2="21" y2="9" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#60A5FA"/><stop offset="50%" stop-color="#A5B4FC"/><stop offset="100%" stop-color="#38BDF8"/></linearGradient></defs><ellipse cx="12" cy="12.4" rx="9.4" ry="3.7" transform="rotate(-22 12 12.4)" stroke="url(#ag_ring)" stroke-width="1.5" stroke-opacity="0.9"/><circle cx="12" cy="12" r="5.3" fill="url(#ag_core)" stroke="#1E40AF" stroke-opacity="0.32" stroke-width="0.65"/><path d="M9.6 9.3 C10.6 8.3 12.3 8.0 13.8 8.6" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.05" stroke-linecap="round"/><path d="M4.2 14.9 C7.2 16.0 13.8 14.3 19.6 10.1" stroke="url(#ag_ring)" stroke-width="1.6" stroke-linecap="round"/><circle cx="18.6" cy="6.2" r="1.25" fill="#7DD3FC"/><circle cx="6.0" cy="6.8" r="0.85" fill="#93C5FD"/></svg>',
+    workspaceIconOpenSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="ag_fo_b" x1="3" y1="4" x2="21" y2="19" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#1D4ED8"/><stop offset="100%" stop-color="#1E3A8A"/></linearGradient><linearGradient id="ag_fo_f" x1="3" y1="9" x2="20" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#60A5FA"/><stop offset="52%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs><path d="M2.6 6.4 A2.2 2.2 0 0 1 4.8 4.2 H9.2 C9.8 4.2 10.4 4.5 10.8 5 L11.8 6.2 H19.2 A2.2 2.2 0 0 1 21.4 8.4 V17.8 A2 2 0 0 1 19.4 19.8 H4.6 A2 2 0 0 1 2.6 17.8 Z" fill="url(#ag_fo_b)"/><rect x="4.6" y="7.1" width="14.8" height="6.8" rx="1.5" fill="#F8FAFF" stroke="#BFDBFE" stroke-width="0.6"/><path d="M6.6 9.2 H14.8 M6.6 11.1 H12.2" stroke="#3B82F6" stroke-width="0.9" stroke-linecap="round" opacity="0.68"/><path d="M2.0 10.6 C2.0 9.8 2.6 9.3 3.4 9.3 H20.6 C21.4 9.3 22.0 9.9 21.9 10.7 L20.4 18.7 A2 2 0 0 1 18.4 20.3 H5.6 A2 2 0 0 1 3.6 18.7 Z" fill="url(#ag_fo_f)"/><path d="M3.6 10.0 H20.4" stroke="#DBEAFE" stroke-width="0.85" stroke-linecap="round" opacity="0.85"/><circle cx="15.8" cy="15.1" r="3.6" fill="#FFFFFF" fill-opacity="0.95" stroke="#60A5FA" stroke-width="0.6"/><ellipse cx="15.8" cy="15.2" rx="2.7" ry="1.05" transform="rotate(-22 15.8 15.2)" stroke="#38BDF8" stroke-width="0.75"/><circle cx="15.8" cy="15.1" r="1.45" fill="#2563EB"/></svg>',
+    workspaceIconClosedSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="ag_fc_b" x1="3" y1="5" x2="21" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#1D4ED8"/><stop offset="100%" stop-color="#1E3A8A"/></linearGradient><linearGradient id="ag_fc_f" x1="3" y1="8" x2="21" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#60A5FA"/><stop offset="52%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs><path d="M3 7.2 A2.2 2.2 0 0 1 5.2 5 H9.4 C10 5 10.6 5.3 11 5.8 L12 7 H18.8 A2.2 2.2 0 0 1 21 9.2 V17.8 A2.2 2.2 0 0 1 18.8 20 H5.2 A2.2 2.2 0 0 1 3 17.8 Z" fill="url(#ag_fc_b)"/><rect x="3" y="8.2" width="18" height="11.8" rx="2.2" fill="url(#ag_fc_f)"/><path d="M4.6 9.0 H19.4" stroke="#DBEAFE" stroke-width="0.85" stroke-linecap="round" opacity="0.8"/><circle cx="15.6" cy="14.6" r="3.6" fill="#FFFFFF" fill-opacity="0.95" stroke="#60A5FA" stroke-width="0.6"/><ellipse cx="15.6" cy="14.7" rx="2.7" ry="1.05" transform="rotate(-22 15.6 14.7)" stroke="#38BDF8" stroke-width="0.75"/><circle cx="15.6" cy="14.6" r="1.45" fill="#2563EB"/></svg>',
+    runningIconSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="none"><defs><linearGradient id="ag_r_bg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#EFF6FF"/><stop offset="100%" stop-color="#DBEAFE"/></linearGradient><linearGradient id="ag_r_ring" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="50%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs><circle cx="12" cy="12" r="9.5" fill="url(#ag_r_bg)" stroke="url(#ag_r_ring)" stroke-width="1.45"/><circle cx="12" cy="12" r="6.6" stroke="#3B82F6" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="5.5 3.2" stroke-linecap="round"/><ellipse cx="12" cy="12" rx="5.2" ry="2.0" transform="rotate(-22 12 12)" stroke="#38BDF8" stroke-width="1.15"/><circle cx="12" cy="12" r="2.7" fill="url(#ag_r_ring)"/><circle cx="11.1" cy="11.1" r="0.65" fill="#FFFFFF" opacity="0.85"/></svg>',
+  };
+
   const DEFAULT_SETTINGS = {
-    eqDock: true,           // 会话窗口 42 柱律动条
-    composerDecor: true,    // 输入框边角氛围纹理（贴弧顶沿 + 边角微纹，开启时覆盖官方节日雪地/结霜）
-    sidebarEq: true,        // 侧边栏运行中律动条
-    workspaceVinyl: true,   // 侧边栏黑胶/唱片袋图标
-    playStopBtn: true,      // 发送/停止键播放器样式
-    ambientFx: true,        // 全屏主题氛围飘落特效
-    ambientDensity: 1.0,    // 粒子密度倍率：0.5 ~ 2.0（步进 0.25）
-    ambientSpeed: 1.0,      // 飘落速度倍率：0.5 ~ 2.0（步进 0.25）
-    rhythmStats: true,      // 律动统计入口与看板
-    liveMetricsPill: true,  // 对话框下方实时遥测胶囊
-    mergeContextRing: true, // 融合官方上下文圆环（开=用胶囊并隐藏官方，关=隐藏胶囊圆环用官方）
-    capsuleQuotaInfo: true, // 悬浮卡片 Token 下方显示模型额度信息栏
-    officialQuota: true,    // 官方额度条与额度信息
-    holidayAutoYield: true, // 兼容官方节日特效（检测到官方节日特效时自动避让本插件飘落层）
-    completionSound: false, // 生成完成双音提示音
-    lowSpecMode: false,     // 低配流畅模式（降帧减粒子、关闭毛玻璃与装饰脉冲）
+    eqDock: true,            // 会话窗口活动舞台
+    stageActors: true,       // 舞台角色巡游（eqDock 子项）
+    stageWeather: true,      // 舞台天气与氛围（eqDock 子项）
+    composerDecor: true,     // 输入框边角氛围纹理（贴弧顶沿 + 边角微纹，开启时覆盖官方节日雪地/结霜）
+    composerTopArt: true,    // 输入框顶部贴沿装饰（composerDecor 子项）
+    composerCornerArt: true, // 输入框边角微纹装饰（composerDecor 子项）
+    sidebarEq: true,         // 侧边栏运行中律动条
+    sidebarEqAnim: true,     // 侧边栏运行态旋转动效（sidebarEq 子项）
+    workspaceVinyl: true,    // 侧边栏黑胶/唱片袋图标
+    playStopBtn: true,       // 发送/停止键播放器样式
+    playBtnStyle: 'arrow',   // 发送/停止键样式：'arrow'(↑/■) | 'plane'(✈/■) | 'vinyl'(▶/■)
+    playBtnPulse: true,      // 发送/停止键完成扩散脉冲（playStopBtn 子项）
+    ambientFx: true,         // 全屏主题氛围飘落特效
+    ambientDensity: 2.5,     // 粒子密度倍率：0.5 ~ 5.0（步进 0.5）
+    ambientScale: 2.5,       // 粒子大小倍率：0.5 ~ 5.0（步进 0.5）
+    ambientSpeed: 1.0,       // 飘落速度倍率：0.0 ~ 5.0（步进 0.5，0=静止悬浮）
+    ambientOpacity: 0.6,     // 粒子颜色深度：0.1 ~ 1.0（步进 0.1，10%~100%）
+    rhythmStats: true,       // 律动统计入口与看板
+    liveMetricsPill: true,   // 对话框下方实时遥测胶囊
+    mergeContextRing: true,  // 融合官方上下文圆环（开=用胶囊并隐藏官方，关=隐藏胶囊圆环用官方）
+    capsuleQuotaInfo: true,  // 悬浮卡片 Token 下方显示模型额度信息栏
+    officialQuota: true,     // 官方额度条与额度信息
+    holidayAutoYield: true,  // 兼容官方节日特效（检测到官方节日特效时自动避让本插件飘落层）
+    completionSound: false,  // 生成完成双音提示音
+    lowSpecMode: false,      // 低配流畅模式（降帧减粒子、关闭毛玻璃与装饰脉冲）
+    ambientTheme: 'follow',  // 独立氛围粒子槽位：'follow' | 'none' | 'native' | themeId
+    stageDecorTheme: 'follow', // 独立舞台与输入框装饰槽位：'follow' | 'none' | 'native' | themeId
+    iconTheme: 'follow',     // 独立图标槽位：'follow' | 'none' | 'native' | themeId
+    paletteDepth: 1.0,       // 配色深浅：0.2 ~ 1.5（步进 0.1，20%~150%）
+    contrast: 'default',     // 强调对比度：'default' | 'strong'
+  };
+
+  const FX_TOP_KEYS = ['ambientFx', 'eqDock', 'composerDecor', 'sidebarEq', 'workspaceVinyl', 'playStopBtn'];
+  const PLAY_BTN_STYLES = [
+    { key: 'arrow', label: '↑ / ■' },
+    { key: 'plane', label: '✈ / ■' },
+    { key: 'vinyl', label: '▶ / ■' },
+  ];
+  const SLIDER_SPECS = [
+    { key: 'ambientDensity', label: '粒子密度', min: 0.5, max: 5.0, step: 0.5, def: 2.5, fmt: (v) => `${v.toFixed(1)}×` },
+    { key: 'ambientScale',   label: '粒子大小', min: 0.5, max: 5.0, step: 0.5, def: 2.5, fmt: (v) => `${v.toFixed(1)}×` },
+    { key: 'ambientSpeed',   label: '飘落速度', min: 0.0, max: 5.0, step: 0.5, def: 1.0, fmt: (v) => `${v.toFixed(1)}×` },
+    { key: 'ambientOpacity', label: '颜色深度', min: 0.1, max: 1.0, step: 0.1, def: 0.6, fmt: (v) => `${Math.round(v * 100)}%` },
+  ];
+  const SUB_FEATURE_MAP = {
+    eqDock: [
+      { key: 'stageActors', label: '舞台角色巡游', attr: 'data-atk-stage-actors' },
+      { key: 'stageWeather', label: '舞台天气与氛围', attr: 'data-atk-stage-weather' },
+    ],
+    composerDecor: [
+      { key: 'composerTopArt', label: '顶部贴沿装饰', attr: 'data-atk-composer-top-art' },
+      { key: 'composerCornerArt', label: '边角微纹装饰', attr: 'data-atk-composer-corner-art' },
+    ],
+    sidebarEq: [
+      { key: 'sidebarEqAnim', label: '运行态旋转动效', attr: 'data-atk-sidebar-eq-anim' },
+    ],
+    playStopBtn: [
+      { key: 'playBtnStyle', label: '图标样式', type: 'style' },
+      { key: 'playBtnPulse', label: '完成扩散脉冲', attr: 'data-atk-play-btn-pulse' },
+    ],
+  };
+
+  const clampStep = (val, min, max, step, def) => {
+    if (val === null || val === undefined || val === '' || typeof val === 'boolean') return def;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return def;
+    const clamped = Math.max(min, Math.min(max, n));
+    return Number((Math.round(clamped / step) * step).toFixed(2));
+  };
+
+  const sanitizeBool = (val, def) => {
+    if (typeof val === 'boolean') return val;
+    if (val === 1 || val === 'true') return true;
+    if (val === 0 || val === 'false') return false;
+    return def;
+  };
+
+  const sanitizeSettings = (raw) => {
+    const merged = (raw && typeof raw === 'object') ? { ...DEFAULT_SETTINGS, ...raw } : { ...DEFAULT_SETTINGS };
+    const out = { ...DEFAULT_SETTINGS };
+    for (const k of Object.keys(DEFAULT_SETTINGS)) {
+      if (k === 'playBtnStyle') {
+        out[k] = (merged[k] === 'plane' || merged[k] === 'vinyl') ? merged[k] : 'arrow';
+      } else if (k === 'ambientDensity') {
+        out[k] = clampStep(merged[k], 0.5, 5.0, 0.5, DEFAULT_SETTINGS.ambientDensity);
+      } else if (k === 'ambientScale') {
+        out[k] = clampStep(merged[k], 0.5, 5.0, 0.5, DEFAULT_SETTINGS.ambientScale);
+      } else if (k === 'ambientSpeed') {
+        out[k] = clampStep(merged[k], 0.0, 5.0, 0.5, DEFAULT_SETTINGS.ambientSpeed);
+      } else if (k === 'ambientOpacity') {
+        out[k] = clampStep(merged[k], 0.1, 1.0, 0.1, DEFAULT_SETTINGS.ambientOpacity);
+      } else if (k === 'paletteDepth') {
+        out[k] = clampStep(merged[k], 0.2, 1.5, 0.1, DEFAULT_SETTINGS.paletteDepth);
+      } else if (k === 'contrast') {
+        out[k] = merged[k] === 'strong' ? 'strong' : 'default';
+      } else if (k === 'ambientTheme' || k === 'stageDecorTheme' || k === 'iconTheme') {
+        const rawSlot = typeof merged[k] === 'string' ? merged[k].trim() : '';
+        out[k] = (rawSlot && rawSlot !== 'none') ? rawSlot : 'follow';
+      } else {
+        out[k] = sanitizeBool(merged[k], DEFAULT_SETTINGS[k]);
+      }
+    }
+    return out;
   };
 
   const FEATURE_GROUPS = [
@@ -107,7 +235,7 @@
   const normalizeState = (raw) => {
     const defaultId = BUNDLE.themes[0]?.id || 'crimson-vinyl';
     if (!raw || typeof raw !== 'object') return { themeId: defaultId, mode: 'light' };
-    if (raw.mode === 'off') return { themeId: 'native', mode: 'light' };
+    if (raw.mode === 'off') return { themeId: 'native', mode: 'auto' };
     const rawId = typeof raw.themeId === 'string' ? raw.themeId.trim() : '';
     const themeId = rawId ? (LEGACY_THEME_ID_MAP[rawId] || rawId) : defaultId;
     const mode = ['light', 'dark', 'auto'].includes(raw.mode) ? raw.mode : 'light';
@@ -133,30 +261,83 @@
     return _cachedState;
   };
 
-  let userMutatedPrefs = false;
+  const LS_PREFS_META_KEY = 'atk_prefs_meta_v1';
+  const hookedToggleGroups = new WeakSet();
+  const composerOfficialTagSig = new WeakMap();
+  let userMutatedState = false;
+  let userMutatedSettings = false;
   let prefsPushTimer = 0;
+
+  const readPrefsMeta = () => {
+    try {
+      const raw = lsGet(LS_PREFS_META_KEY);
+      if (raw) {
+        const m = JSON.parse(raw);
+        if (m && typeof m === 'object') {
+          return {
+            stateUpdatedAt: Number(m.stateUpdatedAt) || 0,
+            settingsUpdatedAt: Number(m.settingsUpdatedAt) || 0,
+          };
+        }
+      }
+    } catch {}
+    return { stateUpdatedAt: 0, settingsUpdatedAt: 0 };
+  };
+
+  const writePrefsMeta = (patch) => {
+    const next = { ...readPrefsMeta(), ...patch };
+    lsSet(LS_PREFS_META_KEY, JSON.stringify(next));
+    return next;
+  };
+
+  let prefsDirty = false;
+  let prefsDirtyGen = 0;
+
+  const flushPrefsToDaemonNow = (keepalive = false) => {
+    if (prefsPushTimer) {
+      clearTimeout(prefsPushTimer);
+      prefsPushTimer = 0;
+    }
+    if (!BUNDLE.prefsUrl) return;
+    const gen = prefsDirtyGen;
+    const meta = readPrefsMeta();
+    try {
+      fetch(BUNDLE.prefsUrl, {
+        method: 'POST',
+        keepalive: Boolean(keepalive),
+        headers: atkApiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          state: readState(),
+          settings: readSettings(),
+          stateUpdatedAt: meta.stateUpdatedAt,
+          settingsUpdatedAt: meta.settingsUpdatedAt,
+        }),
+      }).then((res) => {
+        if (res && res.ok && prefsDirtyGen === gen) prefsDirty = false;
+      }).catch(() => {});
+    } catch {}
+  };
+
   const pushPrefsToDaemon = () => {
     if (!BUNDLE.prefsUrl) return;
+    prefsDirty = true;
+    prefsDirtyGen += 1;
     if (prefsPushTimer) clearTimeout(prefsPushTimer);
     prefsPushTimer = setTimeout(() => {
       prefsPushTimer = 0;
-      try {
-        fetch(BUNDLE.prefsUrl, {
-          method: 'POST',
-          headers: atkApiHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ state: readState(), settings: readSettings() }),
-        }).catch(() => {});
-      } catch {}
+      flushPrefsToDaemonNow(false);
     }, 80);
   };
 
-  const writeState = (next, fromHydrate = false) => {
+  const writeState = (next, fromHydrate = false, updatedAt = 0) => {
     _cachedState = normalizeState(next);
     const raw = JSON.stringify(_cachedState);
     _cachedStateRaw = raw;
     lsSet(LS_STATE_KEY, raw);
+    const ts = updatedAt || Date.now();
+    writePrefsMeta({ stateUpdatedAt: ts });
     if (!fromHydrate) {
-      userMutatedPrefs = true;
+      userMutatedState = true;
       pushPrefsToDaemon();
     }
   };
@@ -169,22 +350,24 @@
       if (raw) {
         const p = JSON.parse(raw);
         if (p && typeof p === 'object') {
-          _cachedSettings = { ...DEFAULT_SETTINGS, ...p };
+          _cachedSettings = sanitizeSettings(p);
           return _cachedSettings;
         }
       }
     } catch {}
-    _cachedSettings = { ...DEFAULT_SETTINGS };
+    _cachedSettings = sanitizeSettings(null);
     return _cachedSettings;
   };
 
-  const writeSettings = (next, fromHydrate = false) => {
-    _cachedSettings = (next && typeof next === 'object') ? { ...DEFAULT_SETTINGS, ...next } : { ...DEFAULT_SETTINGS };
+  const writeSettings = (next, fromHydrate = false, updatedAt = 0) => {
+    _cachedSettings = sanitizeSettings(next);
     const raw = JSON.stringify(_cachedSettings);
     _cachedSettingsRaw = raw;
     lsSet(LS_SETTINGS_KEY, raw);
+    const ts = updatedAt || Date.now();
+    writePrefsMeta({ settingsUpdatedAt: ts });
     if (!fromHydrate) {
-      userMutatedPrefs = true;
+      userMutatedSettings = true;
       pushPrefsToDaemon();
     }
   };
@@ -203,8 +386,10 @@
   };
 
   addListener(window, 'storage', (ev) => {
-    if (!ev || ev.key === LS_STATE_KEY) { _cachedState = null; _cachedStateRaw = null; }
-    if (!ev || ev.key === LS_SETTINGS_KEY) { _cachedSettings = null; _cachedSettingsRaw = null; }
+    let hit = false;
+    if (!ev || ev.key === LS_STATE_KEY) { _cachedState = null; _cachedStateRaw = null; hit = true; }
+    if (!ev || ev.key === LS_SETTINGS_KEY) { _cachedSettings = null; _cachedSettingsRaw = null; hit = true; }
+    if (hit && !disposed && typeof applyAll === 'function') applyAll();
   });
 
   const resolveSystemMode = () => {
@@ -215,6 +400,141 @@
   };
 
   const findThemeById = (id) => (id === 'native' ? null : (BUNDLE.themes.find((t) => t.id === id) || BUNDLE.themes[0] || null));
+
+  const getThemeMetaById = (id) => {
+    if (!id || id === 'none') return null;
+    if (id === 'native') return ATK_NATIVE_THEME_META;
+    return BUNDLE.themes.find((t) => t.id === id) || null;
+  };
+
+  const resolveSlotThemeId = (slotVal, baseThemeId) => {
+    const raw = typeof slotVal === 'string' ? slotVal.trim() : '';
+    if (raw === 'none') return 'none';
+    if (!raw || raw === 'follow') return baseThemeId || 'native';
+    if (raw === 'native') return 'native';
+    const mapped = LEGACY_THEME_ID_MAP[raw] || raw;
+    if (BUNDLE.themes.some((t) => t.id === mapped)) return mapped;
+    return baseThemeId || 'native';
+  };
+
+  const getResolvedSlotIds = (st = readState(), cfg = readSettings()) => {
+    const theme = findThemeById(st.themeId);
+    const baseThemeId = theme ? theme.id : 'native';
+    return {
+      baseThemeId,
+      ambientId: resolveSlotThemeId(cfg.ambientTheme, baseThemeId),
+      stageDecorId: resolveSlotThemeId(cfg.stageDecorTheme, baseThemeId),
+      iconId: resolveSlotThemeId(cfg.iconTheme, baseThemeId),
+    };
+  };
+
+  const resolveNativePolarity = () => {
+    try {
+      const html = document.documentElement;
+      if (html) {
+        if (html.classList.contains('dark')) return 'dark';
+        if (html.classList.contains('light')) return 'light';
+        const dt = String(html.getAttribute('data-theme') || html.getAttribute('data-color-scheme') || '').toLowerCase();
+        if (dt === 'dark' || dt === 'light') return dt;
+        const cs = String(html.style.colorScheme || '').toLowerCase();
+        if (cs.includes('dark')) return 'dark';
+        if (cs.includes('light')) return 'light';
+      }
+      if (document.body && document.body.classList.contains('dark')) return 'dark';
+    } catch {}
+    return resolveSystemMode();
+  };
+
+  const applyPaletteDepth = (rawP, polarity, depth) => {
+    if (!rawP) return rawP;
+    const d = clampStep(depth, 0.2, 1.5, 0.1, 1.0);
+    if (Math.abs(d - 1.0) < 0.001) return rawP;
+    const isDark = polarity === 'dark';
+    const neutralBg = isDark ? '#141518' : '#FFFFFF';
+    const neutralCard = isDark ? '#1A1C21' : '#FFFFFF';
+    const neutralSub = isDark ? '#202229' : '#F8FAFC';
+    const mixCol = (c, target, pct) => {
+      if (!c || pct <= 0) return c;
+      const keep = Math.max(5, Math.min(100, Math.round(100 - pct)));
+      return `color-mix(in srgb, ${c} ${keep}%, ${target})`;
+    };
+    if (d < 1.0) {
+      const factor = (1.0 - d) / 0.8;
+      const bgPct = Math.round(factor * 84);
+      const subPct = Math.round(factor * 76);
+      const borderPct = Math.round(factor * 38);
+      return {
+        ...rawP,
+        bg0: mixCol(rawP.bg0, neutralBg, bgPct),
+        bg1: mixCol(rawP.bg1, neutralCard, bgPct),
+        bg2: mixCol(rawP.bg2, neutralSub, subPct),
+        bg3: mixCol(rawP.bg3, neutralSub, subPct),
+        bg4: mixCol(rawP.bg4, neutralSub, Math.round(subPct * 0.8)),
+        sidebar: mixCol(rawP.sidebar, neutralSub, bgPct),
+        sidebarActive: mixCol(rawP.sidebarActive, neutralSub, Math.round(subPct * 0.65)),
+        card: mixCol(rawP.card, neutralCard, bgPct),
+        composerBg: mixCol(rawP.composerBg, neutralCard, bgPct),
+        composerBezel: mixCol(rawP.composerBezel, neutralSub, subPct),
+        bubble: mixCol(rawP.bubble, neutralSub, subPct),
+        bubbleHi: mixCol(rawP.bubbleHi, neutralSub, Math.round(subPct * 0.7)),
+        popover: mixCol(rawP.popover, neutralCard, Math.round(bgPct * 0.85)),
+        codeBlock: mixCol(rawP.codeBlock, neutralSub, Math.round(subPct * 0.7)),
+        codeBanner: mixCol(rawP.codeBanner, neutralSub, Math.round(subPct * 0.7)),
+        codeInline: mixCol(rawP.codeInline, neutralSub, Math.round(subPct * 0.55)),
+        border1: mixCol(rawP.border1, neutralBg, borderPct),
+        border2: mixCol(rawP.border2, neutralBg, Math.round(borderPct * 0.85)),
+        composerBorder: mixCol(rawP.composerBorder, neutralBg, Math.round(borderPct * 0.75)),
+      };
+    }
+    const over = (d - 1.0) / 0.5;
+    const tintPct = Math.round(over * (isDark ? 14 : 11));
+    const sidePct = Math.round(over * (isDark ? 18 : 14));
+    const bdrPct = Math.round(over * 22);
+    const accent = rawP.accent || '#1A73E8';
+    const shade = isDark ? '#000000' : (rawP.accentDeep || accent);
+    return {
+      ...rawP,
+      bg0: mixCol(rawP.bg0, accent, tintPct),
+      bg1: mixCol(rawP.bg1, accent, Math.round(tintPct * 1.1)),
+      bg2: mixCol(rawP.bg2, accent, sidePct),
+      bg3: mixCol(rawP.bg3, accent, sidePct),
+      sidebar: mixCol(rawP.sidebar, accent, sidePct),
+      sidebarActive: mixCol(rawP.sidebarActive, accent, Math.round(sidePct * 1.25)),
+      card: mixCol(rawP.card, accent, Math.round(tintPct * 0.85)),
+      composerBg: mixCol(rawP.composerBg, accent, Math.round(tintPct * 0.65)),
+      composerBezel: mixCol(rawP.composerBezel, accent, sidePct),
+      bubble: mixCol(rawP.bubble, accent, Math.round(sidePct * 1.1)),
+      border1: mixCol(rawP.border1, shade, Math.round(bdrPct * 0.8)),
+      border2: mixCol(rawP.border2, shade, bdrPct),
+      composerBorder: mixCol(rawP.composerBorder, shade, bdrPct),
+    };
+  };
+
+  const applyContrastPalette = (rawP, polarity, strongContrast, paletteDepth) => {
+    const baseP = applyPaletteDepth(rawP, polarity, paletteDepth);
+    if (!baseP || !strongContrast) return baseP;
+    const ink = polarity === 'dark' ? '#FFFFFF' : '#000000';
+    const mixInk = (c, pct) => (c ? `color-mix(in srgb, ${c} ${100 - pct}%, ${ink})` : c);
+    return {
+      ...baseP,
+      accent: polarity === 'dark' ? baseP.accent : (baseP.accentDeep || baseP.accent),
+      accentHover: polarity === 'dark' ? (baseP.accentHover || baseP.accent) : (baseP.accentDeep || baseP.accentHover || baseP.accent),
+      accentLink: polarity === 'dark' ? (baseP.accentLink || baseP.accentHover || baseP.accent) : (baseP.accentDeep || baseP.accentLink || baseP.accent),
+      text1: mixInk(baseP.text1, 48),
+      text2: mixInk(baseP.text2, 36),
+      text3: mixInk(baseP.text3, 30),
+      text4: mixInk(baseP.text4, 28),
+      text5: mixInk(baseP.text5, 24),
+      border1: mixInk(baseP.border1, 30),
+      border2: mixInk(baseP.border2, 34),
+      border3: mixInk(baseP.border3, 36),
+      border4: mixInk(baseP.border4, 38),
+      composerBorder: mixInk(baseP.composerBorder, 32),
+      sidebar: baseP.sidebar ? (polarity === 'dark' ? `color-mix(in srgb, ${baseP.sidebar} 78%, #000000)` : `color-mix(in srgb, ${baseP.sidebar} 92%, #000000)`) : baseP.sidebar,
+      bg1: baseP.bg1 ? (polarity === 'dark' ? `color-mix(in srgb, ${baseP.bg1} 82%, #000000)` : `color-mix(in srgb, ${baseP.bg1} 91%, #000000)`) : baseP.bg1,
+      bg2: baseP.bg2 ? (polarity === 'dark' ? `color-mix(in srgb, ${baseP.bg2} 84%, #000000)` : `color-mix(in srgb, ${baseP.bg2} 93%, #000000)`) : baseP.bg2,
+    };
+  };
 
   // 检测 Antigravity 原生「对比度：默认 / 强烈」（读取 html 内联 style，不受主题 !important 遮挡）
   const detectNativeStrongContrast = () => {
@@ -240,38 +560,31 @@
   };
 
   // 将 theme.json 的浅/暗令牌编译为完整的 CSS 变量块（统一使用 --atk-* 与 Antigravity 原生变量，并响应原生高对比度）
+  const THEME_VARS_CACHE_MAX = 24;
   const themeVarsCssCache = new Map();
-  const buildThemeVarsCss = (theme, polarity, strongContrast = false) => {
-    const rawP = theme && theme[polarity];
-    if (!rawP) return '';
-    const cacheKey = `${theme.id}|${polarity}|${strongContrast ? 1 : 0}`;
-    if (themeVarsCssCache.has(cacheKey)) return themeVarsCssCache.get(cacheKey);
-    const ink = polarity === 'dark' ? '#FFFFFF' : '#000000';
-    const mixInk = (c, pct) => (strongContrast && c ? `color-mix(in srgb, ${c} ${100 - pct}%, ${ink})` : c);
-    const p = strongContrast ? {
-      ...rawP,
-      accent: polarity === 'dark' ? (rawP.accentHover || rawP.accent) : (rawP.accentDeep || rawP.accent),
-      text1: mixInk(rawP.text1, 48),
-      text2: mixInk(rawP.text2, 36),
-      text3: mixInk(rawP.text3, 30),
-      text4: mixInk(rawP.text4, 28),
-      text5: mixInk(rawP.text5, 24),
-      border1: mixInk(rawP.border1, 30),
-      border2: mixInk(rawP.border2, 34),
-      border3: mixInk(rawP.border3, 36),
-      border4: mixInk(rawP.border4, 38),
-      composerBorder: mixInk(rawP.composerBorder, 32),
-      sidebar: polarity === 'dark' ? `color-mix(in srgb, ${rawP.sidebar} 78%, #000000)` : `color-mix(in srgb, ${rawP.sidebar} 92%, #000000)`,
-      bg1: polarity === 'dark' ? `color-mix(in srgb, ${rawP.bg1} 82%, #000000)` : `color-mix(in srgb, ${rawP.bg1} 91%, #000000)`,
-      bg2: polarity === 'dark' ? `color-mix(in srgb, ${rawP.bg2} 84%, #000000)` : `color-mix(in srgb, ${rawP.bg2} 93%, #000000)`,
-    } : rawP;
+  const getThemeVarsCssCache = (k) => {
+    if (!themeVarsCssCache.has(k)) return null;
+    const v = themeVarsCssCache.get(k);
+    themeVarsCssCache.delete(k);
+    themeVarsCssCache.set(k, v);
+    return v;
+  };
+  const setThemeVarsCssCache = (k, v) => {
+    if (themeVarsCssCache.has(k)) themeVarsCssCache.delete(k);
+    themeVarsCssCache.set(k, v);
+    while (themeVarsCssCache.size > THEME_VARS_CACHE_MAX) {
+      const oldest = themeVarsCssCache.keys().next().value;
+      if (oldest === undefined) break;
+      themeVarsCssCache.delete(oldest);
+    }
+  };
+  const buildAtkTokenLines = (p, iconMeta) => {
     const v = (name, val) => (val != null && val !== '' ? `  ${name}: ${val};` : '');
-    const sel = `html[data-atk-mode="${polarity}"]:not(#__atk_s),\nhtml[data-atk-mode="${polarity}"]:not(#__atk_s) body:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]):not([data-has-three-layer-browser-hole="true"])`;
-    const tokenLines = [
+    return [
       v('--atk-accent', p.accent),
       v('--atk-accent-deep', p.accentDeep),
       v('--atk-accent-hover', p.accentHover),
-      v('--atk-accent-link', p.accentLink),
+      v('--atk-accent-link', p.accentLink || p.accent),
       v('--atk-accent-soft', p.accentSoft),
       v('--atk-accent-soft-alpha', p.accentSoftAlpha),
       v('--atk-bubble', p.bubble),
@@ -315,9 +628,34 @@
       v('--atk-hm-5', p.hm5),
       v('--atk-hm-6', p.hm6),
       v('--atk-hm-7', p.hm7),
-      theme.workspaceIconOpenSvg ? `  --atk-ws-icon-open: url("data:image/svg+xml,${encodeURIComponent(theme.workspaceIconOpenSvg)}");` : '',
-      theme.workspaceIconClosedSvg ? `  --atk-ws-icon-closed: url("data:image/svg+xml,${encodeURIComponent(theme.workspaceIconClosedSvg)}");` : '',
+      iconMeta && iconMeta.workspaceIconOpenSvg ? `  --atk-ws-icon-open: url("data:image/svg+xml,${encodeURIComponent(iconMeta.workspaceIconOpenSvg)}");` : '',
+      iconMeta && iconMeta.workspaceIconClosedSvg ? `  --atk-ws-icon-closed: url("data:image/svg+xml,${encodeURIComponent(iconMeta.workspaceIconClosedSvg)}");` : '',
     ].filter(Boolean).join('\n');
+  };
+
+  const buildThemeVarsCss = (theme, polarity, strongContrast = false, paletteDepth = 1.0, iconMeta = null, nativeForced = false) => {
+    const iconId = iconMeta ? iconMeta.id : 'none';
+    const depthKey = clampStep(paletteDepth, 0.2, 1.5, 0.1, 1.0);
+    if (!theme && !nativeForced && !strongContrast && depthKey === 1.0) {
+      const np = ATK_NATIVE_THEME_META[polarity === 'dark' ? 'dark' : 'light'] || ATK_NATIVE_THEME_META.light;
+      const cacheKey = `native-auto|${polarity}|${iconId}`;
+      const hit = getThemeVarsCssCache(cacheKey);
+      if (hit !== null) return hit;
+      const lines = buildAtkTokenLines(np, iconMeta);
+      const css = `:root {\n${lines}\n}`;
+      setThemeVarsCssCache(cacheKey, css);
+      return css;
+    }
+    const effectiveTheme = theme || ATK_NATIVE_THEME_META;
+    const rawP = effectiveTheme && effectiveTheme[polarity];
+    if (!rawP) return '';
+    const cacheKey = `${effectiveTheme.id}|${polarity}|${strongContrast ? 1 : 0}|${depthKey}|${iconId}|${nativeForced ? 1 : 0}`;
+    const hit = getThemeVarsCssCache(cacheKey);
+    if (hit !== null) return hit;
+    const p = applyContrastPalette(rawP, polarity, strongContrast, depthKey);
+    const v = (name, val) => (val != null && val !== '' ? `  ${name}: ${val};` : '');
+    const sel = `html[data-atk-mode="${polarity}"]:not(#__atk_s),\nhtml[data-atk-mode="${polarity}"]:not(#__atk_s) body:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]):not([data-has-three-layer-browser-hole="true"])`;
+    const tokenLines = buildAtkTokenLines(p, iconMeta);
     const css = `${sel} {
   color-scheme: ${polarity} !important;
 ${tokenLines}
@@ -369,7 +707,7 @@ ${tokenLines}
   --onyx-selected: var(--atk-sidebar-active) !important;
   --onyx-key: var(--atk-bg0) !important;
 }`;
-    themeVarsCssCache.set(cacheKey, css);
+    setThemeVarsCssCache(cacheKey, css);
     return css;
   };
 
@@ -408,20 +746,25 @@ ${tokenLines}
 
   // 向非 Swarm 的原生 Sidecar iframe 广播私有主题同步协议（避免使用官方 theme-change 触发 2.38.0 /preload.js TypeError）
   let lastSidecarSig = '';
-  const syncSidecarTheme = (theme, polarity, force = false) => {
+  const syncSidecarTheme = (theme, polarity, force = false, iconMeta = null, strongContrast = false, paletteDepth = 1.0) => {
     if (!IS_TOP_WINDOW) return;
     const iframes = document.getElementsByTagName('iframe');
     if (!iframes || iframes.length === 0) { lastSidecarSig = ''; return; }
-    const sig = `${theme ? theme.id : ''}|${polarity || 'auto'}|${iframes.length}`;
+    const iconId = iconMeta ? iconMeta.id : 'none';
+    const stNow = readState();
+    const nativeCustom = !theme && ((stNow.mode === 'light' || stNow.mode === 'dark') || strongContrast || Math.abs(paletteDepth - 1.0) > 1e-4);
+    const sig = `${theme ? theme.id : 'native'}|${polarity || 'auto'}|${iconId}|${strongContrast ? 1 : 0}|${paletteDepth}|${nativeCustom ? 1 : 0}|${iframes.length}`;
     if (!force && sig === lastSidecarSig) return;
     lastSidecarSig = sig;
-    const p = theme && polarity ? theme[polarity] : null;
+    const rawP = polarity ? (theme ? theme[polarity] : (nativeCustom ? ATK_NATIVE_THEME_META[polarity] : null)) : null;
+    const p = rawP ? applyContrastPalette(rawP, polarity, strongContrast, paletteDepth) : null;
+    const ic = iconMeta || theme || ATK_NATIVE_THEME_META;
     const payload = {
       mode: polarity || 'auto',
-      themeId: theme ? theme.id : '',
-      name: theme ? theme.name : '',
-      iconSvg: theme ? (theme.iconSvg || '') : '',
-      iconMotion: theme ? (theme.iconMotion || 'sway') : 'sway',
+      themeId: theme ? theme.id : 'native',
+      name: theme ? theme.name : ATK_NATIVE_THEME_META.name,
+      iconSvg: ic ? (ic.iconSvg || '') : '',
+      iconMotion: ic ? (ic.iconMotion || 'sway') : 'sway',
       fontFamily: (() => { try { return getComputedStyle(document.body).fontFamily || ''; } catch { return ''; } })(),
       vars: p ? {
         bg0: p.bg0, bg1: p.bg1, card: p.card, layer2: p.bg2 || p.bg1, layer3: p.bg3, border1: p.border1, border2: p.border2,
@@ -440,57 +783,98 @@ ${tokenLines}
     });
   };
 
-  const syncFeatureAttributes = (settings) => {
+  const syncFeatureAttributes = (settings, slots = null) => {
     const html = document.documentElement;
     if (!html) return;
+    const cfg = sanitizeSettings(settings);
+    const sl = slots || getResolvedSlotIds(readState(), cfg);
+    html.setAttribute('data-atk-ambient-theme', sl.ambientId);
+    html.setAttribute('data-atk-stage-theme', sl.stageDecorId);
+    html.setAttribute('data-atk-icon-theme', sl.iconId);
+    html.setAttribute('data-atk-has-icon-theme', sl.iconId !== 'none' ? '1' : '0');
+    const slotGate = (key) => {
+      if (key === 'ambientFx') return sl.ambientId !== 'none';
+      if (key === 'eqDock' || key === 'composerDecor' || key === 'composerTopArt' || key === 'composerCornerArt') return sl.stageDecorId !== 'none';
+      if (key === 'workspaceVinyl' || key === 'sidebarEq' || key === 'playStopBtn' || key === 'playBtnPulse') return sl.iconId !== 'none';
+      return true;
+    };
     for (const f of FEATURE_META) {
-      const want = settings[f.key] ? '1' : '0';
+      const want = (cfg[f.key] && slotGate(f.key)) ? '1' : '0';
       if (html.getAttribute(f.attr) !== want) html.setAttribute(f.attr, want);
+    }
+    for (const subs of Object.values(SUB_FEATURE_MAP)) {
+      for (const s of subs) {
+        if (!s.attr) continue;
+        const want = (cfg[s.key] && slotGate(s.key)) ? '1' : '0';
+        if (html.getAttribute(s.attr) !== want) html.setAttribute(s.attr, want);
+      }
+    }
+    const wantStyle = cfg.playBtnStyle || 'arrow';
+    if (html.getAttribute('data-atk-play-btn-style') !== wantStyle) {
+      html.setAttribute('data-atk-play-btn-style', wantStyle);
     }
   };
 
   // 管理全部预加载主题的 extras.js 生命周期（切走即调用 dispose 释放离屏画布与位图，瞬时切换零延迟）
-  const syncThemeExtras = (theme, polarity, settings) => {
+  const syncThemeExtras = (resolvedAmbientId, resolvedStageDecorId, polarity, settings) => {
     if (!IS_TOP_WINDOW) return;
-    const rawWantId = theme && polarity && theme.hasExtras ? theme.id : null;
-    const wantId = rawWantId && typeof extrasRegistry[rawWantId] === 'function' ? rawWantId : null;
-    if (activeExtrasId !== wantId) {
+    const eng = window.__ATK_AMBIENT_ENGINE__;
+    if (!extrasRegistry.native && eng && typeof eng.createNativeAntigravityExtras === 'function') {
+      extrasRegistry.native = eng.createNativeAntigravityExtras;
+    }
+    const ambFn = (polarity && resolvedAmbientId && resolvedAmbientId !== 'none' && typeof extrasRegistry[resolvedAmbientId] === 'function')
+      ? extrasRegistry[resolvedAmbientId] : null;
+    const stgFn = (polarity && resolvedStageDecorId && resolvedStageDecorId !== 'none' && typeof extrasRegistry[resolvedStageDecorId] === 'function')
+      ? extrasRegistry[resolvedStageDecorId] : null;
+    const pairKey = (ambFn || stgFn) ? `${ambFn ? resolvedAmbientId : 'none'}|${stgFn ? resolvedStageDecorId : 'none'}` : null;
+    if (activeExtrasId !== pairKey) {
       if (typeof activeExtrasDispose === 'function') {
         try { activeExtrasDispose(); } catch {}
       }
       activeExtrasDispose = null;
       activeExtrasId = null;
-      if (wantId) {
+      if (pairKey) {
         try {
           const api = {
-            getSetting: (k) => Boolean(readSettings()[k]),
-            getAmbientDensity: () => {
-              const n = Number(readSettings().ambientDensity);
-              return Number.isFinite(n) ? Math.max(0.5, Math.min(2.0, n)) : 1.0;
+            getSetting: (k) => {
+              const _cfg = readSettings();
+              const _sl = getResolvedSlotIds(readState(), _cfg);
+              if (k === 'ambientFx') return Boolean(_cfg.ambientFx) && _sl.ambientId !== 'none';
+              if (k === 'eqDock') return Boolean(_cfg.eqDock) && _sl.stageDecorId !== 'none';
+              if (k === 'playStopBtn' || k === 'playBtnPulse' || k === 'vinylIcon') return Boolean(_cfg[k]) && _sl.iconId !== 'none';
+              return Boolean(_cfg[k]);
             },
-            getAmbientSpeed: () => {
-              const n = Number(readSettings().ambientSpeed);
-              return Number.isFinite(n) ? Math.max(0.5, Math.min(2.0, n)) : 1.0;
+            getAmbientDensity: () => clampStep(readSettings().ambientDensity, 0.5, 5.0, 0.5, 2.5),
+            getAmbientScale: () => clampStep(readSettings().ambientScale, 0.5, 5.0, 0.5, 2.5),
+            getAmbientSpeed: () => clampStep(readSettings().ambientSpeed, 0.0, 5.0, 0.5, 1.0),
+            getAmbientOpacity: () => clampStep(readSettings().ambientOpacity, 0.1, 1.0, 0.1, 0.6),
+            getMode: () => {
+              const _st = readState();
+              const _th = findThemeById(_st.themeId);
+              if (!_th) return (_st.mode === 'light' || _st.mode === 'dark') ? _st.mode : resolveNativePolarity();
+              return _st.mode === 'auto' ? resolveSystemMode() : _st.mode;
             },
-            getMode: () => readState().mode,
             isOfficialHolidayActive: () => document.documentElement?.getAttribute('data-atk-official-holiday') === '1',
             syncFeatureSettings: () => {
               const _st = readState();
               const _cfg = readSettings();
               const _th = findThemeById(_st.themeId);
-              const _pol = !_th ? null : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
-              syncFeatureAttributes(_cfg);
-              syncComposerDecor(_th, _pol, _cfg);
+              const _pol = !_th ? ((_st.mode === 'light' || _st.mode === 'dark') ? _st.mode : resolveNativePolarity()) : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
+              const _sl = getResolvedSlotIds(_st, _cfg);
+              syncFeatureAttributes(_cfg, _sl);
+              syncComposerDecor(getThemeMetaById(_sl.stageDecorId), _pol, _cfg);
             },
             markNode,
             IS_TOP_WINDOW,
             IS_SWARM_FRAME,
           };
-          const ret = extrasRegistry[wantId](api);
+          const ret = (eng && typeof eng.mountPair === 'function')
+            ? eng.mountPair(api, ambFn, stgFn)
+            : (ambFn ? ambFn(api) : (stgFn ? stgFn(api) : null));
           activeExtrasDispose = typeof ret === 'function' ? ret : null;
-          activeExtrasId = wantId;
+          activeExtrasId = pairKey;
         } catch (err) {
-          console.warn('[ATK] extras mount failed:', wantId, err);
+          console.warn('[ATK] extras mount failed:', pairKey, err);
         }
       }
     }
@@ -528,17 +912,22 @@ ${tokenLines}
     if (!IS_TOP_WINDOW) return;
     const group = findNativeToggleGroup();
     if (!group) return;
-    if (!group.__atk_hooked) {
-      group.__atk_hooked = true;
+    if (!hookedToggleGroups.has(group)) {
+      hookedToggleGroups.add(group);
       addListener(group, 'click', (ev) => {
         if (disposed) return;
         const btn = ev.target?.closest?.('button');
         if (!btn || !group.contains(btn) || btn.hasAttribute('data-atk-theme-btn')) return;
         const st = readState();
-        if (st.themeId !== 'native') {
-          writeState({ ...st, themeId: 'native' });
+        if (st.themeId !== 'native' || st.mode !== 'auto') {
+          writeState({ ...st, themeId: 'native', mode: 'auto' });
+          if (st.themeId !== 'native') {
+            writeSettings({ ...readSettings(), ambientTheme: 'follow', stageDecorTheme: 'follow', iconTheme: 'follow' });
+          }
           setTimeout(() => { if (!disposed) applyAll(); }, 30);
           setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 180);
+        } else {
+          setTimeout(() => { if (!disposed) applyAll(); }, 40);
         }
       }, true);
     }
@@ -559,6 +948,7 @@ ${tokenLines}
           ev.stopPropagation();
           const cur = readState();
           writeState({ themeId: t.id, mode: cur.mode });
+          writeSettings({ ...readSettings(), ambientTheme: 'follow', stageDecorTheme: 'follow', iconTheme: 'follow' });
           applyAll();
           setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 60);
           setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 240);
@@ -984,10 +1374,12 @@ ${tokenLines}
     modal.querySelector('[data-atk-act="cls"]').onclick = closeStatsModal;
   };
 
+  let statsLoadSeq = 0;
   const loadModal = async (modal) => {
+    const seq = ++statsLoadSeq;
     renderStatsModal(modal, null, true);
     const data = await fetchStats(statsDays);
-    if (modal.isConnected) renderStatsModal(modal, data, false);
+    if (modal.isConnected && seq === statsLoadSeq) renderStatsModal(modal, data, false);
   };
 
   const openStatsModal = () => {
@@ -1010,6 +1402,13 @@ ${tokenLines}
   // 右下角快捷控制胶囊 + 实时速度遥测胶囊 + 细粒度功能开关弹层
   // ==========================================================================
   // 将主题选择（全部已安装皮肤 + 4 态极性 + 9 项细粒度功能开关 + 律动统计入口）直接嵌进 Antigravity 系统设置页
+  const openGroupState = { fx: true, info: true, compat: true };
+  const SLOT_SELECT_SPECS = [
+    { key: 'ambientTheme', label: '氛围粒子' },
+    { key: 'stageDecorTheme', label: '舞台与边角' },
+    { key: 'iconTheme', label: '主题图标' },
+  ];
+
   const ensureSettingsPanel = (force = true) => {
     if (disposed || !IS_TOP_WINDOW) return;
     const group = findNativeToggleGroup();
@@ -1019,32 +1418,128 @@ ${tokenLines}
 
     let panel = hostCard.querySelector('#atk-settings-panel');
     if (panel && !force) return;
-    if (panel && panel.__atkBuilt) {
+
+    const buildSlotOptionsHtml = (selectedVal) => {
+      const opts = [
+        { v: 'follow', l: '跟随主主题' },
+        { v: 'native', l: ATK_NATIVE_THEME_META.name },
+        ...BUNDLE.themes.map((t) => ({ v: t.id, l: t.name })),
+      ];
+      return opts.map((o) => `<option value="${esc(o.v)}"${selectedVal === o.v ? ' selected' : ''}>${esc(o.l)}</option>`).join('');
+    };
+
+    const syncPanelDom = (pEl) => {
       const st = readState();
       const cfg = readSettings();
       const activeTheme = findThemeById(st.themeId);
       const isNative = st.themeId === 'native' || !activeTheme;
-      const activeLabel = isNative ? '官方原版' : activeTheme.name;
-      const verEl = panel.querySelector('.atk-sp-ver');
-      if (verEl) verEl.textContent = `${activeLabel} · v1.0.0`;
-      const iconEl = panel.querySelector('[data-atk-sp-icon="1"]');
-      if (iconEl) iconEl.innerHTML = (!isNative && activeTheme && activeTheme.iconSvg) ? activeTheme.iconSvg : PALETTE_ICON_SVG;
-      panel.querySelectorAll('[data-atk-pick-mode]').forEach((b) => {
-        b.setAttribute('data-active', !isNative && st.mode === b.getAttribute('data-atk-pick-mode') ? '1' : '0');
+      const slots = getResolvedSlotIds(st, cfg);
+      const iconMeta = getThemeMetaById(slots.iconId);
+      const activeLabel = isNative ? ATK_NATIVE_THEME_META.name : activeTheme.name;
+      const verEl = pEl.querySelector('.atk-sp-ver');
+      if (verEl) verEl.textContent = `${activeLabel} · v${KIT_VERSION}`;
+      const iconEl = pEl.querySelector('[data-atk-sp-icon="1"]');
+      if (iconEl) iconEl.innerHTML = (iconMeta && iconMeta.iconSvg) ? iconMeta.iconSvg : PALETTE_ICON_SVG;
+
+      pEl.querySelectorAll('[data-atk-pick-mode]').forEach((b) => {
+        b.setAttribute('data-active', st.mode === b.getAttribute('data-atk-pick-mode') ? '1' : '0');
       });
-      panel.querySelectorAll('[data-atk-feat]').forEach((b) => {
+
+      const depthVal = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
+      const depthRow = pEl.querySelector('[data-atk-depth-row="1"]');
+      if (depthRow) depthRow.classList.remove('atk-is-disabled');
+      const depthInp = pEl.querySelector('[data-atk-depth-range="1"]');
+      if (depthInp) {
+        const sv = String(depthVal);
+        if (depthInp.value !== sv) depthInp.value = sv;
+        depthInp.disabled = false;
+      }
+      const depthValEl = pEl.querySelector('[data-atk-depth-val="1"]');
+      if (depthValEl) depthValEl.textContent = `${Math.round(depthVal * 100)}%`;
+      pEl.querySelectorAll('[data-atk-depth-step]').forEach((sb) => {
+        const dir = Number(sb.getAttribute('data-atk-depth-step')) || 0;
+        sb.disabled = (dir < 0 ? depthVal <= 0.2 + 1e-6 : depthVal >= 1.5 - 1e-6);
+      });
+
+      const contrastVal = (cfg.contrast === 'strong' || detectNativeStrongContrast()) ? 'strong' : 'default';
+      pEl.querySelectorAll('[data-atk-contrast-btn]').forEach((b) => {
+        b.setAttribute('data-active', b.getAttribute('data-atk-contrast-btn') === contrastVal ? '1' : '0');
+      });
+
+      let hasCustomSlot = false;
+      for (const sp of SLOT_SELECT_SPECS) {
+        const sel = pEl.querySelector(`[data-atk-slot-select="${sp.key}"]`);
+        const curSlot = cfg[sp.key] || 'follow';
+        if (curSlot !== 'follow') hasCustomSlot = true;
+        if (sel && sel.value !== curSlot) sel.value = curSlot;
+      }
+      const resetSlotsBtn = pEl.querySelector('[data-atk-reset-slots="1"]');
+      if (resetSlotsBtn) {
+        resetSlotsBtn.setAttribute('data-active', hasCustomSlot ? '1' : '0');
+        resetSlotsBtn.disabled = !hasCustomSlot;
+      }
+
+      const isPaletteOnly = FX_TOP_KEYS.every((k) => !cfg[k]);
+      const isFullFx = FX_TOP_KEYS.every((k) => Boolean(cfg[k]));
+      pEl.querySelectorAll('[data-atk-preset]').forEach((b) => {
+        const mode = b.getAttribute('data-atk-preset');
+        b.setAttribute('data-active', (mode === 'palette' ? isPaletteOnly : isFullFx) ? '1' : '0');
+      });
+      pEl.querySelectorAll('[data-atk-feat]').forEach((b) => {
         const k = b.getAttribute('data-atk-feat');
+        const parentKey = b.getAttribute('data-atk-parent');
+        const parentOff = Boolean(parentKey && !cfg[parentKey]);
         b.setAttribute('aria-checked', cfg[k] ? 'true' : 'false');
+        b.disabled = parentOff;
       });
-      panel.querySelectorAll('[data-atk-range]').forEach((inp) => {
-        const k = inp.getAttribute('data-atk-range');
-        const v = Number(cfg[k] || 1).toFixed(2);
-        if (inp.value !== v) inp.value = v;
-        const valEl = panel.querySelector(`[data-atk-range-val="${k}"]`);
-        if (valEl) valEl.textContent = `${v}×`;
+      pEl.querySelectorAll('[data-atk-sub-group]').forEach((g) => {
+        const pk = g.getAttribute('data-atk-sub-group');
+        g.classList.toggle('atk-is-disabled', !cfg[pk]);
       });
-      const statsBtn = panel.querySelector('[data-atk-open-stats="1"]');
+      pEl.querySelectorAll('[data-atk-btn-style]').forEach((b) => {
+        const sk = b.getAttribute('data-atk-btn-style');
+        b.setAttribute('data-active', cfg.playBtnStyle === sk ? '1' : '0');
+        b.disabled = !cfg.playStopBtn || slots.iconId === 'none';
+      });
+
+      const ambientActive = Boolean(cfg.ambientFx) && slots.ambientId !== 'none';
+      const slidersWrap = pEl.querySelector('.atk-sp-sliders');
+      if (slidersWrap) slidersWrap.classList.toggle('atk-is-disabled', !ambientActive);
+      for (const sp of SLIDER_SPECS) {
+        const curV = clampStep(cfg[sp.key], sp.min, sp.max, sp.step, sp.def);
+        const inp = pEl.querySelector(`[data-atk-range="${sp.key}"]`);
+        if (inp) {
+          const sv = String(curV);
+          if (inp.value !== sv) inp.value = sv;
+          inp.disabled = !ambientActive;
+        }
+        const valEl = pEl.querySelector(`[data-atk-range-val="${sp.key}"]`);
+        if (valEl) valEl.textContent = sp.fmt(curV);
+        pEl.querySelectorAll(`[data-atk-step-key="${sp.key}"]`).forEach((sb) => {
+          const dir = Number(sb.getAttribute('data-atk-step-dir')) || 0;
+          sb.disabled = !ambientActive || (dir < 0 ? curV <= sp.min + 1e-6 : curV >= sp.max - 1e-6);
+        });
+      }
+
+      pEl.querySelectorAll('[data-atk-group-card]').forEach((card) => {
+        const gid = card.getAttribute('data-atk-group-card');
+        const isOpen = openGroupState[gid] !== false;
+        card.setAttribute('data-open', isOpen ? '1' : '0');
+        const toggle = card.querySelector('[data-atk-group-toggle]');
+        if (toggle) toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        const bodyWrap = card.querySelector('.atk-sp-group-body-wrap');
+        if (bodyWrap) {
+          bodyWrap.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+          try { bodyWrap.inert = !isOpen; } catch {}
+        }
+      });
+
+      const statsBtn = pEl.querySelector('[data-atk-open-stats="1"]');
       if (statsBtn) statsBtn.style.display = cfg.rhythmStats ? '' : 'none';
+    };
+
+    if (panel && panel.__atkBuilt) {
+      syncPanelDom(panel);
       return;
     }
     if (!panel) {
@@ -1056,61 +1551,173 @@ ${tokenLines}
 
     const st = readState();
     const cfg = readSettings();
-
     const activeTheme = findThemeById(st.themeId);
     const isNative = st.themeId === 'native' || !activeTheme;
-    const activeLabel = isNative ? '官方原版' : activeTheme.name;
+    const slots = getResolvedSlotIds(st, cfg);
+    const iconMeta = getThemeMetaById(slots.iconId);
+    const activeLabel = isNative ? ATK_NATIVE_THEME_META.name : activeTheme.name;
+    const isPaletteOnly = FX_TOP_KEYS.every((k) => !cfg[k]);
+    const isFullFx = FX_TOP_KEYS.every((k) => Boolean(cfg[k]));
+    const depthVal = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
+    const contrastVal = (cfg.contrast === 'strong' || detectNativeStrongContrast()) ? 'strong' : 'default';
+
     const modeBtns = [
       { k: 'light', l: '浅色' }, { k: 'dark', l: '暗色' }, { k: 'auto', l: '跟随系统' },
     ].map((m) =>
-      `<button type="button" class="atk-qp-mode-btn" data-atk-pick-mode="${m.k}" data-active="${!isNative && st.mode === m.k ? '1' : '0'}">${m.l}</button>`
+      `<button type="button" class="atk-qp-mode-btn" data-atk-pick-mode="${m.k}" data-active="${st.mode === m.k ? '1' : '0'}">${m.l}</button>`
     ).join('');
+
+    const contrastBtns = [
+      { k: 'default', l: '默认' }, { k: 'strong', l: '强烈' },
+    ].map((c) =>
+      `<button type="button" class="atk-qp-mode-btn" data-atk-contrast-btn="${c.k}" data-active="${contrastVal === c.k ? '1' : '0'}">${c.l}</button>`
+    ).join('');
+
+    const slotsHtml = SLOT_SELECT_SPECS.map((sp) => {
+      const curSlot = cfg[sp.key] || 'follow';
+      return `
+        <label class="atk-sp-slot-item">
+          <span class="atk-sp-slot-label">${sp.label}</span>
+          <select class="atk-sp-slot-select" data-atk-slot-select="${sp.key}" aria-label="${sp.label}">${buildSlotOptionsHtml(curSlot)}</select>
+        </label>
+      `;
+    }).join('');
+
+    const slidersHtml = SLIDER_SPECS.map((sp) => {
+      const curV = clampStep(cfg[sp.key], sp.min, sp.max, sp.step, sp.def);
+      return `
+        <div class="atk-sp-slider-item">
+          <span>${sp.label}</span>
+          <div class="atk-sp-range-wrap">
+            <button type="button" class="atk-sp-step-btn" data-atk-step-key="${sp.key}" data-atk-step-dir="-1" aria-label="减小${sp.label}">−</button>
+            <input type="range" class="atk-sp-range" data-atk-range="${sp.key}" min="${sp.min}" max="${sp.max}" step="${sp.step}" value="${curV}" aria-label="${sp.label}" />
+            <button type="button" class="atk-sp-step-btn" data-atk-step-key="${sp.key}" data-atk-step-dir="1" aria-label="增大${sp.label}">+</button>
+            <span class="atk-sp-range-val" data-atk-range-val="${sp.key}">${sp.fmt(curV)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const renderSubControls = (parentKey) => {
+      const subs = SUB_FEATURE_MAP[parentKey];
+      if (!subs || subs.length === 0) return '';
+      const rows = subs.map((s) => {
+        if (s.type === 'style') {
+          const segs = PLAY_BTN_STYLES.map((opt) =>
+            `<button type="button" class="atk-qp-seg-btn" data-atk-btn-style="${opt.key}" data-active="${cfg.playBtnStyle === opt.key ? '1' : '0'}">${opt.label}</button>`
+          ).join('');
+          return `<div class="atk-qp-sub-row"><span>${s.label}</span><div class="atk-qp-seg">${segs}</div></div>`;
+        }
+        return `<div class="atk-qp-sub-row"><span>${s.label}</span><button type="button" class="atk-qp-switch atk-qp-switch-sm" data-atk-feat="${s.key}" data-atk-parent="${parentKey}" role="switch" aria-checked="${cfg[s.key] ? 'true' : 'false'}" aria-label="${s.label}"></button></div>`;
+      }).join('');
+      return `<div class="atk-qp-sub-group${cfg[parentKey] ? '' : ' atk-is-disabled'}" data-atk-sub-group="${parentKey}">${rows}</div>`;
+    };
+
+    const chevronSvg = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="M6 3.5 L10.5 8 L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     const switchesHtml = FEATURE_GROUPS.map((grp) => {
       const items = FEATURE_META.filter((f) => f.group === grp.id);
       if (items.length === 0) return '';
-      return `<div class="atk-qp-group-title">${grp.title}</div>` + items.map((f) =>
-        `<div class="atk-qp-row"><span>${f.label}</span><button type="button" class="atk-qp-switch" data-atk-feat="${f.key}" role="switch" aria-checked="${cfg[f.key] ? 'true' : 'false'}" aria-label="${f.label}"></button></div>`
-      ).join('');
+      const isOpen = openGroupState[grp.id] !== false;
+      const bodyId = `atk-sp-grp-body-${grp.id}`;
+      const headExtra = grp.id === 'fx'
+        ? `<div class="atk-sp-preset-bar"><button type="button" class="atk-sp-preset-btn" data-atk-preset="palette" data-active="${isPaletteOnly ? '1' : '0'}">仅留配色</button><button type="button" class="atk-sp-preset-btn" data-atk-preset="full" data-active="${isFullFx ? '1' : '0'}">恢复动效</button></div>`
+        : '';
+      const cellsHtml = items.map((f) => {
+        const subHtml = renderSubControls(f.key);
+        const cls = subHtml ? 'atk-qp-cell atk-qp-cell-has-sub' : 'atk-qp-cell';
+        return `<div class="${cls}"><div class="atk-qp-row"><span>${f.label}</span><button type="button" class="atk-qp-switch" data-atk-feat="${f.key}" role="switch" aria-checked="${cfg[f.key] ? 'true' : 'false'}" aria-label="${f.label}"></button></div>${subHtml}</div>`;
+      }).join('');
+      return `
+        <div class="atk-sp-group-card" data-atk-group-card="${grp.id}" data-open="${isOpen ? '1' : '0'}">
+          <div class="atk-sp-group-hdr">
+            <button type="button" class="atk-sp-group-toggle" data-atk-group-toggle="${grp.id}" aria-expanded="${isOpen ? 'true' : 'false'}" aria-controls="${bodyId}">
+              <span class="atk-sp-chevron">${chevronSvg}</span>
+              <span>${grp.title}</span>
+            </button>
+            ${headExtra}
+          </div>
+          <div class="atk-sp-group-body-wrap" id="${bodyId}" role="region" aria-hidden="${isOpen ? 'false' : 'true'}"${isOpen ? '' : ' inert'}>
+            <div class="atk-sp-group-body-inner">
+              <div class="atk-sp-group-grid">${cellsHtml}</div>
+            </div>
+          </div>
+        </div>
+      `;
     }).join('');
 
-    const titleIcon = (!isNative && activeTheme && activeTheme.iconSvg) ? activeTheme.iconSvg : PALETTE_ICON_SVG;
+    const titleIcon = (iconMeta && iconMeta.iconSvg) ? iconMeta.iconSvg : PALETTE_ICON_SVG;
     const statsEntry = `<button type="button" class="atk-qp-stats-btn" data-atk-open-stats="1" style="${cfg.rhythmStats ? '' : 'display:none'}"><span style="display:inline-flex;align-items:center;gap:6px">${STATS_ICON_SVG}<span>打开用量统计看板（Ctrl+Shift+M）</span></span><span id="atk-sp-today" style="font-size:11px;opacity:.85;">查看 →</span></button>`;
 
     panel.innerHTML = `
       <div class="atk-sp-head">
-        <span class="atk-sp-title"><span class="atk-title-icon" data-atk-sp-icon="1">${titleIcon}</span><span>Theme Kit 按需功能开关</span></span>
-        <span class="atk-sp-ver">${esc(activeLabel)} · v1.0.0</span>
+        <span class="atk-sp-title"><span class="atk-title-icon" data-atk-sp-icon="1">${titleIcon}</span><span>Theme Kit 主题与动效设置</span></span>
+        <span class="atk-sp-ver">${esc(activeLabel)} · v${esc(KIT_VERSION)}</span>
       </div>
-      <div class="atk-sp-mode-row">
-        <span>当前主题明暗模式（皮肤请在上方「主题」栏直接点选）</span>
-        <div class="atk-qp-mode-grid">${modeBtns}</div>
-      </div>
-      <div class="atk-sp-sliders">
-        <div class="atk-sp-slider-item">
-          <span>粒子密度</span>
-          <div class="atk-sp-range-wrap">
-            <input type="range" class="atk-sp-range" data-atk-range="ambientDensity" min="0.5" max="2.0" step="0.25" value="${Number(cfg.ambientDensity || 1).toFixed(2)}" aria-label="粒子密度" />
-            <span class="atk-sp-range-val" data-atk-range-val="ambientDensity">${Number(cfg.ambientDensity || 1).toFixed(2)}×</span>
+      <div class="atk-sp-section">
+        <div class="atk-sp-section-head"><span>外观与配色调节</span></div>
+        <div class="atk-sp-section-body">
+          <div class="atk-sp-tune-row">
+            <span>当前主题明暗模式（皮肤请在上方「主题」栏点选）</span>
+            <div class="atk-qp-mode-grid">${modeBtns}</div>
+          </div>
+          <div class="atk-sp-tune-row" data-atk-depth-row="1">
+            <span>配色深浅（浅白 ↔ 浓郁）</span>
+            <div class="atk-sp-range-wrap">
+              <button type="button" class="atk-sp-step-btn" data-atk-depth-step="-1" aria-label="减小配色深浅">−</button>
+              <input type="range" class="atk-sp-range" data-atk-depth-range="1" min="0.2" max="1.5" step="0.1" value="${depthVal}" aria-label="配色深浅" />
+              <button type="button" class="atk-sp-step-btn" data-atk-depth-step="1" aria-label="增大配色深浅">+</button>
+              <span class="atk-sp-range-val" data-atk-depth-val="1">${Math.round(depthVal * 100)}%</span>
+            </div>
+          </div>
+          <div class="atk-sp-tune-row">
+            <span>文字与边框对比度</span>
+            <div class="atk-qp-mode-grid">${contrastBtns}</div>
           </div>
         </div>
-        <div class="atk-sp-slider-item">
-          <span>飘落速度</span>
-          <div class="atk-sp-range-wrap">
-            <input type="range" class="atk-sp-range" data-atk-range="ambientSpeed" min="0.5" max="2.0" step="0.25" value="${Number(cfg.ambientSpeed || 1).toFixed(2)}" aria-label="飘落速度" />
-            <span class="atk-sp-range-val" data-atk-range-val="ambientSpeed">${Number(cfg.ambientSpeed || 1).toFixed(2)}×</span>
-          </div>
+      </div>
+      <div class="atk-sp-section">
+        <div class="atk-sp-section-head">
+          <span>独立槽位混搭</span>
+          <button type="button" class="atk-sp-preset-btn" data-atk-reset-slots="1">恢复全部跟随</button>
+        </div>
+        <div class="atk-sp-section-body">
+          <div class="atk-sp-slots-grid">${slotsHtml}</div>
         </div>
       </div>
+      <div class="atk-sp-sliders${cfg.ambientFx && slots.ambientId !== 'none' ? '' : ' atk-is-disabled'}">${slidersHtml}</div>
       <div class="atk-qp-switches">${switchesHtml}</div>
       ${statsEntry}
     `;
+
+    const commitSlider = (key, rawVal) => {
+      const sp = SLIDER_SPECS.find((s) => s.key === key);
+      if (!sp) return;
+      const curCfg = readSettings();
+      const val = clampStep(rawVal, sp.min, sp.max, sp.step, sp.def);
+      if (Math.abs(val - clampStep(curCfg[key], sp.min, sp.max, sp.step, sp.def)) < 1e-6) return;
+      const nextCfg = { ...curCfg, [key]: val };
+      writeSettings(nextCfg);
+      syncPanelDom(panel);
+      if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+        try { window.__ATK_EXTRAS_REFRESH__(nextCfg); } catch {}
+      }
+    };
+
+    const commitDepth = (rawVal) => {
+      const curCfg = readSettings();
+      const val = clampStep(rawVal, 0.2, 1.5, 0.1, 1.0);
+      if (Math.abs(val - clampStep(curCfg.paletteDepth, 0.2, 1.5, 0.1, 1.0)) < 1e-6) return;
+      writeSettings({ ...curCfg, paletteDepth: val });
+      applyAll({ skipPanelRebuild: true });
+      syncPanelDom(panel);
+    };
 
     panel.querySelectorAll('[data-atk-pick-mode]').forEach((b) => {
       b.onclick = (e) => {
         e.stopPropagation();
         const cur = readState();
-        const nextThemeId = cur.themeId === 'native' ? (BUNDLE.themes[0]?.id || 'crimson-vinyl') : cur.themeId;
+        const nextThemeId = cur.themeId || 'native';
         writeState({ themeId: nextThemeId, mode: b.getAttribute('data-atk-pick-mode') });
         applyAll();
         setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 60);
@@ -1118,24 +1725,107 @@ ${tokenLines}
       };
     });
 
+    const depthInpEl = panel.querySelector('[data-atk-depth-range="1"]');
+    if (depthInpEl) {
+      depthInpEl.oninput = (e) => {
+        e.stopPropagation();
+        commitDepth(depthInpEl.value);
+      };
+    }
+    panel.querySelectorAll('[data-atk-depth-step]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const dir = Number(btn.getAttribute('data-atk-depth-step')) || 0;
+        if (!dir) return;
+        const curV = clampStep(readSettings().paletteDepth, 0.2, 1.5, 0.1, 1.0);
+        commitDepth(curV + dir * 0.1);
+      };
+    });
+
+    panel.querySelectorAll('[data-atk-contrast-btn]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const cVal = b.getAttribute('data-atk-contrast-btn') === 'strong' ? 'strong' : 'default';
+        writeSettings({ ...readSettings(), contrast: cVal });
+        applyAll();
+      };
+    });
+
+    panel.querySelectorAll('[data-atk-slot-select]').forEach((sel) => {
+      sel.onchange = (e) => {
+        e.stopPropagation();
+        const k = sel.getAttribute('data-atk-slot-select');
+        writeSettings({ ...readSettings(), [k]: sel.value || 'follow' });
+        applyAll();
+      };
+    });
+
+    const resetSlotsBtnEl = panel.querySelector('[data-atk-reset-slots="1"]');
+    if (resetSlotsBtnEl) {
+      resetSlotsBtnEl.onclick = (e) => {
+        e.stopPropagation();
+        writeSettings({ ...readSettings(), ambientTheme: 'follow', stageDecorTheme: 'follow', iconTheme: 'follow' });
+        applyAll();
+      };
+    }
+
+    panel.querySelectorAll('[data-atk-group-toggle]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const gid = btn.getAttribute('data-atk-group-toggle');
+        openGroupState[gid] = openGroupState[gid] === false;
+        syncPanelDom(panel);
+      };
+    });
+
+    panel.querySelectorAll('[data-atk-preset]').forEach((b) => {
+      b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const wantOn = b.getAttribute('data-atk-preset') !== 'palette';
+        const curCfg = readSettings();
+        const nextCfg = { ...curCfg };
+        for (const k of FX_TOP_KEYS) nextCfg[k] = wantOn;
+        if (!wantOn) nextCfg.completionSound = false;
+        writeSettings(nextCfg);
+        applyAll();
+      };
+    });
+
     panel.querySelectorAll('[data-atk-range]').forEach((inp) => {
       inp.oninput = (e) => {
         e.stopPropagation();
-        const key = inp.getAttribute('data-atk-range');
-        const val = Math.max(0.5, Math.min(2.0, Number(inp.value) || 1.0));
-        const valEl = panel.querySelector(`[data-atk-range-val="${key}"]`);
-        if (valEl) valEl.textContent = `${val.toFixed(2)}×`;
-        const nextCfg = { ...readSettings(), [key]: val };
+        commitSlider(inp.getAttribute('data-atk-range'), inp.value);
+      };
+    });
+
+    panel.querySelectorAll('[data-atk-step-key]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const key = btn.getAttribute('data-atk-step-key');
+        const dir = Number(btn.getAttribute('data-atk-step-dir')) || 0;
+        const sp = SLIDER_SPECS.find((s) => s.key === key);
+        if (!sp || !dir) return;
+        const curV = clampStep(readSettings()[key], sp.min, sp.max, sp.step, sp.def);
+        commitSlider(key, curV + dir * sp.step);
+      };
+    });
+
+    panel.querySelectorAll('[data-atk-btn-style]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const styleVal = btn.getAttribute('data-atk-btn-style');
+        const curCfg = readSettings();
+        const nextCfg = { ...curCfg, playBtnStyle: styleVal };
         writeSettings(nextCfg);
-        if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
-          try { window.__ATK_EXTRAS_REFRESH__(nextCfg); } catch {}
-        }
+        applyAll();
       };
     });
 
     panel.querySelectorAll('[data-atk-feat]').forEach((b) => {
       b.onclick = (e) => {
         e.stopPropagation();
+        if (b.disabled) return;
         const k = b.getAttribute('data-atk-feat');
         const curCfg = readSettings();
         const nextCfg = { ...curCfg, [k]: !curCfg[k] };
@@ -1143,13 +1833,22 @@ ${tokenLines}
         applyAll();
       };
     });
+    syncPanelDom(panel);
 
     const statsBtn = panel.querySelector('[data-atk-open-stats="1"]');
     if (statsBtn) {
-      statsBtn.onclick = (e) => { e.stopPropagation(); openStatsModal(); };
-      fetchStats(7).then((d) => {
-        const el = panel.querySelector('#atk-sp-today');
-        if (el && d?.ok && d.summary) el.textContent = `今日 ${fmtTok(d.summary.todayTokens)} · ${d.summary.todayCalls}次`;
+      statsBtn.onclick = (e) => {
+        e.stopPropagation();
+        openStatsModal();
+      };
+    }
+
+    if (BUNDLE.statsUrl) {
+      fetchStats(30).then((d) => {
+        const el = document.getElementById('atk-sp-today');
+        if (el && d && d.ok && d.today) {
+          el.textContent = `今日 ${fmtTok(d.today.totalTokens)} tok →`;
+        }
       });
     }
     panel.__atkBuilt = true;
@@ -1189,6 +1888,8 @@ ${tokenLines}
     card.style.width = `${cardW}px`;
     card.style.left = `${leftPx}px`;
     card.style.bottom = `${Math.max(36, Math.round(window.innerHeight - r.top + 8))}px`;
+    card.style.maxHeight = `${Math.max(180, Math.round(r.top - 16))}px`;
+    card.style.overflowY = 'auto';
   };
 
   const renderLiveCardHtml = (d, themeIconSvg) => {
@@ -1311,8 +2012,6 @@ ${tokenLines}
   const showLiveCard = () => {
     if (disposed || !document.body || !readSettings().liveMetricsPill) return;
     if (liveCardHideTimer) { clearTimeout(liveCardHideTimer); liveCardHideTimer = 0; }
-    const theme = findThemeById(readState().themeId);
-    const iconSvg = (theme && theme.iconSvg) || '';
     let card = document.getElementById('atk-live-card');
     if (!card) {
       card = markNode(document.createElement('div'));
@@ -1327,21 +2026,29 @@ ${tokenLines}
     if (document.documentElement) document.documentElement.setAttribute('data-atk-live-card-open', '1');
     const refreshCardView = (dataObj) => {
       if (!card.isConnected) return;
-      card.innerHTML = renderLiveCardHtml(dataObj, iconSvg);
-      const syncBtn = card.querySelector('[data-atk-sync-quota="1"]');
-      if (syncBtn) {
-        syncBtn.onclick = (e) => {
-          e.stopPropagation();
-          syncBtn.textContent = '更新中…';
-          probeOfficialQuotaSilently({ force: true }).then((ok) => {
-            refreshCardView(lastLiveData);
-            updateLivePillText();
-            if (!ok) {
-              const sb = card.querySelector('[data-atk-sync-quota="1"]');
-              if (sb) sb.textContent = '本地额度接口未就绪 · 重试';
-            }
-          });
-        };
+      const _sl = getResolvedSlotIds();
+      const _im = getThemeMetaById(_sl.iconId);
+      const _svg = (_im && _im.iconSvg) || PALETTE_ICON_SVG;
+      const nextHtml = renderLiveCardHtml(dataObj, _svg);
+      if (card.__atkLastHtml !== nextHtml) {
+        card.__atkLastHtml = nextHtml;
+        card.innerHTML = nextHtml;
+        const syncBtn = card.querySelector('[data-atk-sync-quota="1"]');
+        if (syncBtn) {
+          syncBtn.onclick = (e) => {
+            e.stopPropagation();
+            syncBtn.textContent = '更新中…';
+            probeOfficialQuotaSilently({ force: true }).then((ok) => {
+              card.__atkLastHtml = '';
+              refreshCardView(lastLiveData);
+              updateLivePillText();
+              if (!ok) {
+                const sb = card.querySelector('[data-atk-sync-quota="1"]');
+                if (sb) sb.textContent = '本地额度接口未就绪 · 重试';
+              }
+            });
+          };
+        }
       }
       positionLiveCard(card);
     };
@@ -1412,10 +2119,11 @@ ${tokenLines}
     const ringColor = pctNum >= 90 ? 'var(--atk-accent-deep, #C20C0C)' : (pctNum >= 70 ? 'var(--atk-gold, #F59E0B)' : 'var(--atk-accent, #EC4141)');
     const ringC = (2 * Math.PI * 10.5).toFixed(2);
     const ringOff = (2 * Math.PI * 10.5 * (1 - pctNum / 100)).toFixed(2);
-    const curTheme = findThemeById(readState().themeId);
-    const coreThemeKey = `${curTheme ? curTheme.id : 'native'}|${curTheme ? (curTheme.iconMotion || 'sway') : 'sway'}`;
-    const coreSvg = (curTheme && curTheme.iconSvg) ? curTheme.iconSvg : PALETTE_ICON_SVG;
-    const motionCls = (curTheme && curTheme.iconMotion === 'spin') ? 'atk-icon-spin' : 'atk-icon-sway';
+    const _pillSlots = getResolvedSlotIds();
+    const curIconMeta = getThemeMetaById(_pillSlots.iconId);
+    const coreThemeKey = `${curIconMeta ? curIconMeta.id : 'none'}|${curIconMeta ? (curIconMeta.iconMotion || 'sway') : 'sway'}`;
+    const coreSvg = (curIconMeta && curIconMeta.iconSvg) ? curIconMeta.iconSvg : PALETTE_ICON_SVG;
+    const motionCls = (curIconMeta && curIconMeta.iconMotion === 'spin') ? 'atk-icon-spin' : 'atk-icon-sway';
     const sep = '<span class="atk-live-sep">·</span>';
     const metricsHtml = `<span>${spd} tok/s</span>${sep}<span>${d.turns}轮 ${d.calls}步</span>${sep}<span>均 ${avgSpd} tok/s</span>${sep}<span>${fmtTok(d.totalTokens)} tok</span>${sep}<span>缓存 ${Number(d.cacheHitRate || 0).toFixed(2)}%</span>`;
     // 复用 .atk-qc-core 节点避免每 4 秒轮询重建 DOM 导致雪花/唱片旋转角度跳回 0°
@@ -1569,13 +2277,15 @@ ${tokenLines}
 
   let dockFixSeq = 0;
   let dockFollowTimers = [];
+  let dockFollowRaf = 0;
   const scheduleDockFollow = () => {
     dockFixSeq += 1;
     const seq = dockFixSeq;
+    if (dockFollowRaf) { cancelAnimationFrame(dockFollowRaf); dockFollowRaf = 0; }
     for (const t of dockFollowTimers) clearTimeout(t);
     dockFollowTimers = [];
     const run = () => { if (!disposed && seq === dockFixSeq) positionDockBar(); };
-    requestAnimationFrame(run);
+    dockFollowRaf = requestAnimationFrame(() => { dockFollowRaf = 0; run(); });
     for (const ms of [50, 120, 240, 450, 700, 1000, 1500]) {
       dockFollowTimers.push(setTimeout(run, ms));
     }
@@ -1678,8 +2388,9 @@ ${tokenLines}
           const _cfg = readSettings();
           if (_cfg.composerDecor && cachedPrimaryComposer && !cachedPrimaryComposer.hasAttribute('data-atk-composer-host')) {
             const _st = readState(); const _th = findThemeById(_st.themeId);
-            const _pol = !_th ? null : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
-            syncComposerDecor(_th, _pol, _cfg);
+            const _sl = getResolvedSlotIds(_st, _cfg);
+            const _pol = !_th ? ((_st.mode === 'light' || _st.mode === 'dark') ? _st.mode : resolveNativePolarity()) : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
+            syncComposerDecor(getThemeMetaById(_sl.stageDecorId), _pol, _cfg);
           }
         }
         const cid = getCurrentConversationId();
@@ -1842,9 +2553,9 @@ ${tokenLines}
     const iconWrap = hdr.querySelector('[data-testid="project-header-icon"], [data-project-icon="folder"]');
     if (!iconWrap) return;
     const st = readState();
-    const theme = findThemeById(st.themeId);
     const cfg = readSettings();
-    const wantWs = Boolean(theme && cfg && cfg.workspaceVinyl && (theme.workspaceIconOpenSvg || theme.workspaceIconClosedSvg));
+    const iconMeta = getThemeMetaById(getResolvedSlotIds(st, cfg).iconId);
+    const wantWs = Boolean(iconMeta && cfg && cfg.workspaceVinyl && (iconMeta.workspaceIconOpenSvg || iconMeta.workspaceIconClosedSvg));
     if (!wantWs) {
       iconWrap.removeAttribute('data-atk-ws-icon');
       return;
@@ -2331,7 +3042,10 @@ ${tokenLines}
     const gradH = 14;
     const dotScale = (lowSpec ? 0.55 : 1) * Math.min(2.2, Math.max(0.7, W / 740));
 
-    if (themeId === 'snow-sled') {
+    if (themeId === 'native') {
+      // 原生反重力主题保持输入框上沿绝对干净，不绘制波浪或饰边
+      return;
+    } else if (themeId === 'snow-sled') {
       // 平缓三层淡冰蓝松软雪坡（贴合顶边圆角、无大波浪、无蓝点）
       const drawSnowLayer = (amp, baseH, freq, phase, topCol, botCol, shadowBlur = 0) => {
         ctx.save();
@@ -2889,7 +3603,55 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
       if (x1 > x0 && y1 > y0) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     };
 
-    if (themeId === 'snow-sled') {
+    if (themeId === 'native') {
+      drawCornerGlow(W, 0, 150, d ? '138,180,248' : '26,115,232', d ? 0.20 : 0.14);
+      drawCornerGlow(0, H, 92, d ? '138,180,248' : '26,115,232', d ? 0.14 : 0.11);
+      const rngBranch = cdMkRng(20261216);
+      const drawTwig = (x, y, ang, len, depth) => {
+        if (depth <= 0 || len < 2.2) return;
+        const bend = (rngBranch() - 0.5) * 0.28;
+        const mx = x + Math.cos(ang + bend * 0.5) * len * 0.52;
+        const my = y + Math.sin(ang + bend * 0.5) * len * 0.52;
+        const ex = x + Math.cos(ang + bend) * len;
+        const ey = y + Math.sin(ang + bend) * len;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(mx, my, ex, ey);
+        ctx.lineWidth = Math.max(0.55, depth * 0.5);
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        if (depth === 1 && rngBranch() < 0.6) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(ex, ey, 1.15, 0, Math.PI * 2);
+          ctx.fillStyle = d ? 'rgba(224,242,254,0.68)' : 'rgba(147,197,253,0.84)';
+          ctx.fill();
+          ctx.restore();
+        }
+        const sp = 0.36 + rngBranch() * 0.24;
+        drawTwig(ex, ey, ang + bend - sp, len * 0.69, depth - 1);
+        drawTwig(ex, ey, ang + bend + sp * 0.92, len * 0.67, depth - 1);
+      };
+      ctx.save();
+      const cg = ctx.createLinearGradient(W - 120, 0, W, 80);
+      cg.addColorStop(0, d ? '#93C5FD' : '#4285F4');
+      cg.addColorStop(0.55, d ? '#60A5FA' : '#1A73E8');
+      cg.addColorStop(1, d ? '#3B82F6' : '#1557B0');
+      ctx.strokeStyle = cg;
+      ctx.globalAlpha = d ? 0.30 : 0.32;
+      drawTwig(W - 104, -1, Math.PI * 0.56, 10.0, 3);
+      drawTwig(W - 72, -1, Math.PI * 0.60, 13.0, 3);
+      drawTwig(W - 40, -1, Math.PI * 0.66, 15.0, 4);
+      drawTwig(W - 10, 3, Math.PI * 0.78, 16.5, 4);
+      drawTwig(W + 1, Math.min(24, H * 0.26), Math.PI * 0.88, 14.0, 3);
+      drawTwig(W + 1, Math.min(48, H * 0.52), Math.PI * 0.96, 12.0, 3);
+      drawTwig(W + 1, Math.min(72, H * 0.76), Math.PI * 1.04, 9.5, 2);
+      ctx.globalAlpha = d ? 0.26 : 0.28;
+      drawTwig(-1, H - 10, -Math.PI * 0.14, 11.5, 3);
+      drawTwig(14, H + 1, -Math.PI * 0.38, 10.0, 3);
+      ctx.restore();
+      cdDrawStippleCorners(ctx, W, H, 518, Math.round(95 * dotScale), d ? '#8AB4F8' : '#1A73E8', d ? '#DBEAFE' : '#4285F4', d);
+    } else if (themeId === 'snow-sled') {
       drawCornerGlow(W, 0, 148, d ? '124,181,249' : '157,199,245', d ? 0.28 : 0.36);
       drawCornerGlow(0, H, 92, d ? '124,181,249' : '157,199,245', d ? 0.22 : 0.28);
       ctx.save();
@@ -3066,8 +3828,9 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
         const st = readState();
         const cfg = readSettings();
         const th = findThemeById(st.themeId);
-        const pol = !th ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
-        syncComposerDecor(th, pol, cfg);
+        const sl = getResolvedSlotIds(st, cfg);
+        const pol = !th ? ((st.mode === 'light' || st.mode === 'dark') ? st.mode : resolveNativePolarity()) : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+        syncComposerDecor(getThemeMetaById(sl.stageDecorId), pol, cfg);
       }, 65);
     });
   };
@@ -3101,8 +3864,8 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
         host.querySelectorAll(':scope > .atk-composer-corner-art').forEach((n) => n.remove());
       }
       const childSig = `${host.childElementCount}|${innerCard.childElementCount}|${host.parentElement?.childElementCount || 0}`;
-      if (host.__atkOfficialTagSig !== childSig) {
-        host.__atkOfficialTagSig = childSig;
+      if (composerOfficialTagSig.get(host) !== childSig) {
+        composerOfficialTagSig.set(host, childSig);
         tagOfficialComposerDecor(host, innerCard);
       }
       if (decorResizeObs && !decorObservedHosts.has(host)) {
@@ -3110,72 +3873,86 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
         try { decorResizeObs.observe(host); } catch {}
       }
 
+      const wantTop = cfg.composerTopArt !== false && theme.id !== 'native';
+      const wantCorner = cfg.composerCornerArt !== false;
       const hr = host.getBoundingClientRect();
       const cr = innerCard.getBoundingClientRect();
-      let boxR = host.__atkBoxR;
-      if (!Number.isFinite(boxR)) {
-        boxR = 22;
-        try {
-          const parsedR = parseFloat(getComputedStyle(host).borderTopLeftRadius);
-          if (Number.isFinite(parsedR) && parsedR > 0) boxR = Math.max(10, Math.min(30, parsedR));
-        } catch {}
-        host.__atkBoxR = boxR;
-      }
+      let boxR = 22;
+      try {
+        const parsedR = parseFloat(getComputedStyle(host).borderTopLeftRadius);
+        if (Number.isFinite(parsedR) && parsedR > 0) boxR = Math.max(10, Math.min(30, parsedR));
+      } catch {}
       const topW = Math.max(120, Math.round(hr.width));
       const topH = 26;
       const cornerW = Math.max(120, Math.round(cr.width || hr.width));
       const cornerH = Math.max(40, Math.round(cr.height || hr.height));
 
       let topEl = host.querySelector(':scope > .atk-composer-top-art');
-      if (!topEl) {
-        topEl = markNode(document.createElement('div'));
-        topEl.className = 'atk-composer-top-art';
-        topEl.setAttribute('aria-hidden', 'true');
-        host.prepend(topEl);
-      }
-      if (topEl.style.left) topEl.style.left = '';
-      if (topEl.style.right) topEl.style.right = '';
-      let topCv = topEl.querySelector(':scope > canvas');
-      if (!topCv) {
-        topEl.innerHTML = '';
-        topCv = markNode(document.createElement('canvas'));
-        topEl.appendChild(topCv);
-      }
-      const topSig = `${baseSig}|${topW}x${topH}|${Math.round(boxR)}`;
-      const prevTopW = Number(topEl.getAttribute('data-atk-decor-w') || 0);
-      const prevTopR = Number(topEl.getAttribute('data-atk-decor-r') || 0);
-      const prevTopBase = topEl.getAttribute('data-atk-decor-base') || '';
-      if (prevTopBase !== baseSig || Math.abs(topW - prevTopW) >= 2 || Math.abs(Math.round(boxR) - prevTopR) >= 1) {
-        drawComposerTopCanvas(topCv, topW, topH, theme.id, polarity, lowSpec, boxR);
-        topEl.setAttribute('data-atk-decor-sig', topSig);
-        topEl.setAttribute('data-atk-decor-base', baseSig);
-        topEl.setAttribute('data-atk-decor-w', String(topW));
-        topEl.setAttribute('data-atk-decor-r', String(Math.round(boxR)));
+      if (!wantTop) {
+        if (topEl) {
+          const oldCv = topEl.querySelector('canvas');
+          if (oldCv) { oldCv.width = 0; oldCv.height = 0; }
+          topEl.remove();
+        }
+      } else {
+        if (!topEl) {
+          topEl = markNode(document.createElement('div'));
+          topEl.className = 'atk-composer-top-art';
+          topEl.setAttribute('aria-hidden', 'true');
+          host.prepend(topEl);
+        }
+        if (topEl.style.left) topEl.style.left = '';
+        if (topEl.style.right) topEl.style.right = '';
+        let topCv = topEl.querySelector(':scope > canvas');
+        if (!topCv) {
+          topEl.innerHTML = '';
+          topCv = markNode(document.createElement('canvas'));
+          topEl.appendChild(topCv);
+        }
+        const topSig = `${baseSig}|${topW}x${topH}|${Math.round(boxR)}`;
+        const prevTopW = Number(topEl.getAttribute('data-atk-decor-w') || 0);
+        const prevTopR = Number(topEl.getAttribute('data-atk-decor-r') || 0);
+        const prevTopBase = topEl.getAttribute('data-atk-decor-base') || '';
+        if (prevTopBase !== baseSig || Math.abs(topW - prevTopW) >= 2 || Math.abs(Math.round(boxR) - prevTopR) >= 1) {
+          drawComposerTopCanvas(topCv, topW, topH, theme.id, polarity, lowSpec, boxR);
+          topEl.setAttribute('data-atk-decor-sig', topSig);
+          topEl.setAttribute('data-atk-decor-base', baseSig);
+          topEl.setAttribute('data-atk-decor-w', String(topW));
+          topEl.setAttribute('data-atk-decor-r', String(Math.round(boxR)));
+        }
       }
 
       let cornerEl = innerCard.querySelector(':scope > .atk-composer-corner-art');
-      if (!cornerEl) {
-        cornerEl = markNode(document.createElement('div'));
-        cornerEl.className = 'atk-composer-corner-art';
-        cornerEl.setAttribute('aria-hidden', 'true');
-        innerCard.prepend(cornerEl);
-      }
-      let cornerCv = cornerEl.querySelector(':scope > canvas');
-      if (!cornerCv) {
-        cornerEl.innerHTML = '';
-        cornerCv = markNode(document.createElement('canvas'));
-        cornerEl.appendChild(cornerCv);
-      }
-      const cornerSig = `${baseSig}|${cornerW}x${cornerH}`;
-      const prevCW = Number(cornerEl.getAttribute('data-atk-decor-w') || 0);
-      const prevCH = Number(cornerEl.getAttribute('data-atk-decor-h') || 0);
-      const prevCBase = cornerEl.getAttribute('data-atk-decor-base') || '';
-      if (prevCBase !== baseSig || Math.abs(cornerW - prevCW) >= 2 || Math.abs(cornerH - prevCH) >= 2) {
-        drawComposerCornerCanvas(cornerCv, cornerW, cornerH, theme.id, polarity, lowSpec);
-        cornerEl.setAttribute('data-atk-decor-sig', cornerSig);
-        cornerEl.setAttribute('data-atk-decor-base', baseSig);
-        cornerEl.setAttribute('data-atk-decor-w', String(cornerW));
-        cornerEl.setAttribute('data-atk-decor-h', String(cornerH));
+      if (!wantCorner) {
+        if (cornerEl) {
+          const oldCv = cornerEl.querySelector('canvas');
+          if (oldCv) { oldCv.width = 0; oldCv.height = 0; }
+          cornerEl.remove();
+        }
+      } else {
+        if (!cornerEl) {
+          cornerEl = markNode(document.createElement('div'));
+          cornerEl.className = 'atk-composer-corner-art';
+          cornerEl.setAttribute('aria-hidden', 'true');
+          innerCard.prepend(cornerEl);
+        }
+        let cornerCv = cornerEl.querySelector(':scope > canvas');
+        if (!cornerCv) {
+          cornerEl.innerHTML = '';
+          cornerCv = markNode(document.createElement('canvas'));
+          cornerEl.appendChild(cornerCv);
+        }
+        const cornerSig = `${baseSig}|${cornerW}x${cornerH}`;
+        const prevCW = Number(cornerEl.getAttribute('data-atk-decor-w') || 0);
+        const prevCH = Number(cornerEl.getAttribute('data-atk-decor-h') || 0);
+        const prevCBase = cornerEl.getAttribute('data-atk-decor-base') || '';
+        if (prevCBase !== baseSig || Math.abs(cornerW - prevCW) >= 2 || Math.abs(cornerH - prevCH) >= 2) {
+          drawComposerCornerCanvas(cornerCv, cornerW, cornerH, theme.id, polarity, lowSpec);
+          cornerEl.setAttribute('data-atk-decor-sig', cornerSig);
+          cornerEl.setAttribute('data-atk-decor-base', baseSig);
+          cornerEl.setAttribute('data-atk-decor-w', String(cornerW));
+          cornerEl.setAttribute('data-atk-decor-h', String(cornerH));
+        }
       }
     }
   };
@@ -3183,17 +3960,23 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
   // ==========================================================================
   // 主刷新循环
   // ==========================================================================
-  const applyAll = () => {
+  const applyAll = (opts = {}) => {
     if (disposed) return;
     const html = document.documentElement;
     const st = readState();
     const cfg = readSettings();
     const theme = findThemeById(st.themeId);
-    const polarity = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
-    const strongContrast = detectNativeStrongContrast();
+    const nativeForced = !theme && (st.mode === 'light' || st.mode === 'dark');
+    const polarity = !theme ? (nativeForced ? st.mode : null) : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+    const effectivePolarity = polarity || resolveNativePolarity();
+    const slots = getResolvedSlotIds(st, cfg);
+    const iconMeta = getThemeMetaById(slots.iconId);
+    const stageMeta = getThemeMetaById(slots.stageDecorId);
+    const paletteDepth = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
+    const strongContrast = cfg.contrast === 'strong' || detectNativeStrongContrast();
     lastStrongContrast = strongContrast;
 
-    const visualSig = `${theme ? theme.id : ''}|${polarity || ''}|${strongContrast ? 1 : 0}`;
+    const visualSig = `${theme ? theme.id : 'native'}|${effectivePolarity}|${strongContrast ? 1 : 0}|${paletteDepth}|${slots.ambientId}|${slots.stageDecorId}|${slots.iconId}`;
     const isVisualSwap = Boolean(lastAppliedVisualSig && lastAppliedVisualSig !== visualSig);
     lastAppliedVisualSig = visualSig;
     if (isVisualSwap && !document.hidden) {
@@ -3211,36 +3994,46 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
       });
     }
 
-    syncFeatureAttributes(cfg);
+    syncFeatureAttributes(cfg, slots);
     ensureStyleTag('atk-base-style', BUNDLE.baseCss || '');
+
+    const extrasCssParts = [];
+    const ambThemeObj = BUNDLE.themes.find((t) => t.id === slots.ambientId);
+    const stgThemeObj = BUNDLE.themes.find((t) => t.id === slots.stageDecorId);
+    if (ambThemeObj && ambThemeObj.extrasCss) extrasCssParts.push(ambThemeObj.extrasCss);
+    if (stgThemeObj && stgThemeObj.id !== slots.ambientId && stgThemeObj.extrasCss) extrasCssParts.push(stgThemeObj.extrasCss);
 
     if (polarity && theme) {
       html.setAttribute('data-atk-mode', polarity);
       html.setAttribute('data-atk-theme-id', theme.id);
       if (strongContrast) html.setAttribute('data-atk-contrast', 'strong');
       else html.removeAttribute('data-atk-contrast');
-      // 兼容属性（供音乐律动 extras.css 使用）
-      ensureStyleTag('atk-theme-vars', buildThemeVarsCss(theme, polarity, strongContrast));
-      ensureStyleTag('atk-theme-extras', theme.extrasCss || '');
+      ensureStyleTag('atk-theme-vars', buildThemeVarsCss(theme, polarity, strongContrast, paletteDepth, iconMeta, false));
+      ensureStyleTag('atk-theme-extras', extrasCssParts.join('\n'));
     } else {
-      html.removeAttribute('data-atk-mode');
-      html.removeAttribute('data-atk-theme-id');
-      html.removeAttribute('data-atk-contrast');
-      ensureStyleTag('atk-theme-vars', '');
-      ensureStyleTag('atk-theme-extras', '');
+      if (nativeForced || strongContrast || paletteDepth !== 1.0) {
+        html.setAttribute('data-atk-mode', effectivePolarity);
+      } else {
+        html.removeAttribute('data-atk-mode');
+      }
+      html.setAttribute('data-atk-theme-id', 'native');
+      if (strongContrast) html.setAttribute('data-atk-contrast', 'strong');
+      else html.removeAttribute('data-atk-contrast');
+      ensureStyleTag('atk-theme-vars', buildThemeVarsCss(null, effectivePolarity, strongContrast, paletteDepth, iconMeta, nativeForced));
+      ensureStyleTag('atk-theme-extras', extrasCssParts.join('\n'));
     }
 
-    syncCurtainColor(theme, polarity);
-    syncSidecarTheme(theme, polarity, true);
+    syncCurtainColor(theme || (nativeForced ? ATK_NATIVE_THEME_META : null), theme ? polarity : (nativeForced ? effectivePolarity : null));
+    syncSidecarTheme(theme, effectivePolarity, true, iconMeta, strongContrast, paletteDepth);
     syncOfficialHolidayState();
-    syncThemeExtras(theme, polarity, cfg);
-    syncPluginLogo(theme, polarity);
-    syncSidebarIcons(theme, polarity, cfg);
-    syncComposerDecor(theme, polarity, cfg);
+    syncThemeExtras(slots.ambientId, slots.stageDecorId, effectivePolarity, cfg);
+    syncPluginLogo(theme || iconMeta, effectivePolarity);
+    syncSidebarIcons(iconMeta, effectivePolarity, cfg);
+    syncComposerDecor(stageMeta, effectivePolarity, cfg);
     syncModalOpenState();
     tagOfficialContextRing();
     ensureSettingsButtons(theme, polarity);
-    ensureSettingsPanel(true);
+    if (!opts || !opts.skipPanelRebuild) ensureSettingsPanel(true);
     ensureDockBar(theme, polarity, cfg);
     if (isVisualSwap && cfg.liveMetricsPill) updateLivePillText();
   };
@@ -3285,12 +4078,24 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     if (!disposed && document.documentElement) document.documentElement.removeAttribute('data-atk-composer-focused');
   });
   addListener(window, 'focus', () => { syncComposerFocus(); cachedPrimaryComposer = null; scheduleDockFollow(); });
+  addListener(window, 'pagehide', () => { if (prefsPushTimer || prefsDirty) flushPrefsToDaemonNow(true); });
+  addListener(window, 'beforeunload', () => { if (prefsPushTimer || prefsDirty) flushPrefsToDaemonNow(true); });
   addListener(document, 'visibilitychange', () => {
     syncHidden();
     syncComposerFocus();
-    if (!disposed && !document.hidden) {
-      // 从托盘/最小化恢复时 DOM 布局可能已在不可见期间变化：清掉 composer 缓存并重新贴附胶囊
+    if (disposed) return;
+    if (document.hidden) {
+      if (prefsPushTimer || prefsDirty) flushPrefsToDaemonNow(true);
+      if (liveTimerId) { clearInterval(liveTimerId); liveTimerId = 0; }
+      if (dockAlignTimer) { clearInterval(dockAlignTimer); dockAlignTimer = 0; }
+    } else {
+      // 从托盘/最小化恢复时 DOM 布局可能已在不可见期间变化：清掉 composer 缓存、恢复轮询并重新贴附胶囊
       cachedPrimaryComposer = null;
+      const _st = readState();
+      const _cfg = readSettings();
+      const _th = findThemeById(_st.themeId);
+      const _pol = !_th ? null : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
+      ensureDockBar(_th, _pol, _cfg);
       scheduleDockFollow();
     }
   });
@@ -3339,7 +4144,11 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     if (disposed || dockResizeRaf) return;
     dockResizeRaf = requestAnimationFrame(() => {
       dockResizeRaf = 0;
-      if (!disposed) positionDockBar();
+      if (!disposed) {
+        positionDockBar();
+        const lc = document.getElementById('atk-live-card');
+        if (lc && lc.isConnected) positionLiveCard(lc);
+      }
     });
   };
   addListener(window, 'resize', scheduleDockResize);
@@ -3363,6 +4172,10 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
       closeStatsModal();
       return;
     }
+    if (ev.key === 'Escape' && document.getElementById('atk-live-card')) {
+      removeLiveCard();
+      return;
+    }
     if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && String(ev.key || '').toLowerCase() === 'm') {
       ev.preventDefault();
       if (document.getElementById('atk-stats-backdrop')) closeStatsModal();
@@ -3373,21 +4186,36 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
   // 监听原生设置弹窗打开（过滤自身 UI 变动防自触发，并借 requestIdleCallback 避开流式打字/动画帧）
   let obsTimer = 0;
   let obsIdleId = 0;
+  let lastDomWsPresent = null;
   const runDomObsWork = () => {
     obsIdleId = 0;
     if (disposed || document.hidden) return;
     const st = readState();
+    const cfg = readSettings();
     const theme = findThemeById(st.themeId);
-    const pol = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+    const nativeForced = !theme && (st.mode === 'light' || st.mode === 'dark');
+    const pol = !theme ? (nativeForced ? st.mode : null) : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+    const effPol = pol || resolveNativePolarity();
+    const slots = getResolvedSlotIds(st, cfg);
+    const iconMeta = getThemeMetaById(slots.iconId);
+    const paletteDepth = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
+    const strongContrast = cfg.contrast === 'strong' || detectNativeStrongContrast();
     if (document.querySelector('[data-slot="toggle-group"]')) {
       ensureSettingsButtons(theme, pol);
       ensureSettingsPanel(false);
     }
-    syncSidecarTheme(theme, pol, false);
-    syncPluginLogo(theme, pol);
-    syncSidebarIcons(theme, pol, readSettings());
+    syncSidecarTheme(theme, effPol, false, iconMeta, strongContrast, paletteDepth);
+    syncPluginLogo(theme || iconMeta, effPol);
+    syncSidebarIcons(iconMeta, effPol, cfg);
     syncModalOpenState();
     tagOfficialContextRing();
+    const wsNow = Boolean(document.querySelector('#antigravity\\.agentSidePanelInputBox, [id="antigravity.agentSidePanelInputBox"], .surface-composer, [data-testid="conversation-view"]'));
+    if (wsNow !== lastDomWsPresent) {
+      lastDomWsPresent = wsNow;
+      if (typeof window.__ATK_EXTRAS_REFRESH__ === 'function') {
+        try { window.__ATK_EXTRAS_REFRESH__({ workspaceVisibleChanged: true, __fromApplyAll: true }); } catch {}
+      }
+    }
     if (document.querySelector('[data-radix-popper-content-wrapper], [data-slot="popover-content"]')) {
       scanVisibleOfficialPopovers();
     }
@@ -3398,7 +4226,8 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     if (disposed || document.hidden) return;
     const st = readState();
     const theme = findThemeById(st.themeId);
-    const pol = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+    const nativeForced = !theme && (st.mode === 'light' || st.mode === 'dark');
+    const pol = !theme ? (nativeForced ? st.mode : null) : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
     if (document.querySelector('[data-slot="toggle-group"]')) {
       ensureSettingsButtons(theme, pol);
       ensureSettingsPanel(false);
@@ -3494,27 +4323,46 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     addListener(window, 'message', (ev) => {
       if (disposed || !ev || !ev.data || ev.data.type !== 'atk-sidecar-ready') return;
       const st = readState();
+      const cfg = readSettings();
       const theme = findThemeById(st.themeId);
-      const pol = !theme ? null : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
-      syncSidecarTheme(theme, pol, true);
+      const nativeForced = !theme && (st.mode === 'light' || st.mode === 'dark');
+      const effPol = !theme ? (nativeForced ? st.mode : resolveNativePolarity()) : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
+      const slots = getResolvedSlotIds(st, cfg);
+      const iconMeta = getThemeMetaById(slots.iconId);
+      const paletteDepth = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
+      const strongContrast = cfg.contrast === 'strong' || detectNativeStrongContrast();
+      syncSidecarTheme(theme, effPol, true, iconMeta, strongContrast, paletteDepth);
     });
   }
 
-  // 监听 html 内联 style 变化，实时响应 Antigravity 原生「对比度：默认 / 强烈」切换
+  // 监听 html 内联 style / class / data-theme 变化，实时响应原生「对比度」与「浅色/暗色」切换
+  let lastNativePolaritySeen = resolveNativePolarity();
   const htmlStyleObs = new MutationObserver((mutations) => {
     if (disposed) return;
     let checkStyle = false;
     let checkHoliday = false;
+    let checkNativePol = false;
     for (let i = 0; i < mutations.length; i += 1) {
       const name = String(mutations[i]?.attributeName || '');
       if (!name || name.startsWith('data-atk-')) continue;
       if (name === 'style') checkStyle = true;
-      else if (HOLIDAY_ATTR_RE.test(name) || name === 'class') checkHoliday = true;
+      else if (name === 'class' || name === 'data-theme') { checkHoliday = true; checkNativePol = true; }
+      else if (HOLIDAY_ATTR_RE.test(name)) checkHoliday = true;
     }
+    let needApply = false;
     if (checkStyle) {
       const nowStrong = detectNativeStrongContrast();
-      if (nowStrong !== lastStrongContrast) applyAll();
+      if (nowStrong !== lastStrongContrast) needApply = true;
     }
+    if (checkNativePol) {
+      const nowPol = resolveNativePolarity();
+      if (nowPol !== lastNativePolaritySeen) {
+        lastNativePolaritySeen = nowPol;
+        const stNow = readState();
+        if (!findThemeById(stNow.themeId) && stNow.mode === 'auto') needApply = true;
+      }
+    }
+    if (needApply) applyAll();
     if (checkHoliday) syncOfficialHolidayState();
   });
   if (document.documentElement) {
@@ -3524,17 +4372,19 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
   window.__ATK_DISPOSE__ = () => {
     if (disposed) return;
     disposed = true;
+    themeVarsCssCache.clear();
     if (obsTimer) { clearTimeout(obsTimer); obsTimer = 0; }
     if (clickSyncTimer1) { clearTimeout(clickSyncTimer1); clickSyncTimer1 = 0; }
     if (clickSyncTimer2) { clearTimeout(clickSyncTimer2); clickSyncTimer2 = 0; }
     if (obsIdleId && typeof window.cancelIdleCallback === 'function') { window.cancelIdleCallback(obsIdleId); obsIdleId = 0; }
-    if (prefsPushTimer) { clearTimeout(prefsPushTimer); prefsPushTimer = 0; }
+    if (prefsPushTimer || prefsDirty) flushPrefsToDaemonNow(true);
     if (autoQuotaTimer) { clearTimeout(autoQuotaTimer); autoQuotaTimer = 0; }
     if (liveCardHideTimer) { clearTimeout(liveCardHideTimer); liveCardHideTimer = 0; }
     if (dockRemoveTimer) { clearTimeout(dockRemoveTimer); dockRemoveTimer = 0; }
     if (modalClearTimer) { clearTimeout(modalClearTimer); modalClearTimer = 0; }
     if (focusSyncTimer) { clearTimeout(focusSyncTimer); focusSyncTimer = 0; }
     if (dockResizeRaf) { cancelAnimationFrame(dockResizeRaf); dockResizeRaf = 0; }
+    if (dockFollowRaf) { cancelAnimationFrame(dockFollowRaf); dockFollowRaf = 0; }
     for (const t of dockFollowTimers) clearTimeout(t);
     dockFollowTimers = [];
     if (pendingPillTimer) { clearTimeout(pendingPillTimer); pendingPillTimer = 0; }
@@ -3571,10 +4421,12 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     document.querySelectorAll('[data-atk-owned="1"]').forEach((el) => el.remove());
     document.querySelectorAll('[data-atk-official-ctx-ring="1"]').forEach((el) => el.removeAttribute('data-atk-official-ctx-ring'));
     document.querySelectorAll('[data-atk-official-composer-fx="1"]').forEach((el) => el.removeAttribute('data-atk-official-composer-fx'));
+    document.querySelectorAll('[data-atk-theme-toggle-group="1"]').forEach((el) => el.removeAttribute('data-atk-theme-toggle-group'));
     clearComposerDecor();
     const html = document.documentElement;
     if (html) {
-      for (const a of ['data-atk-mode', 'data-atk-theme-id', 'data-atk-contrast', 'data-atk-modal-open', 'data-atk-official-holiday', 'data-atk-switching', 'data-atk-window-hidden', 'data-atk-has-dock', 'data-atk-live-card-open', 'data-atk-composer-focused', 'data-atk-quota-probing', ...FEATURE_META.map((f) => f.attr)]) {
+      const subAttrs = Object.values(SUB_FEATURE_MAP).flat().map((s) => s.attr).filter(Boolean);
+      for (const a of ['data-atk-mode', 'data-atk-theme-id', 'data-atk-contrast', 'data-atk-ambient-theme', 'data-atk-stage-theme', 'data-atk-icon-theme', 'data-atk-has-icon-theme', 'data-atk-modal-open', 'data-atk-official-holiday', 'data-atk-switching', 'data-atk-window-hidden', 'data-atk-has-dock', 'data-atk-live-card-open', 'data-atk-composer-focused', 'data-atk-quota-probing', 'data-atk-streaming', 'data-atk-play-btn-style', ...FEATURE_META.map((f) => f.attr), ...subAttrs]) {
         html.removeAttribute(a);
       }
     }
@@ -3593,18 +4445,32 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
       fetch(BUNDLE.prefsUrl, { cache: 'no-store', headers: atkApiHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((saved) => {
-          if (disposed || userMutatedPrefs || !saved || typeof saved !== 'object') return;
+          if (disposed || !saved || typeof saved !== 'object') return;
+          const localMeta = readPrefsMeta();
+          const hasLocalState = Boolean(lsGet(LS_STATE_KEY));
+          const hasLocalSettings = Boolean(lsGet(LS_SETTINGS_KEY));
+          const srvStTs = Number(saved.stateUpdatedAt) || 0;
+          const srvCfgTs = Number(saved.settingsUpdatedAt) || 0;
           let changed = false;
-          if (saved.state && typeof saved.state === 'object' && saved.state.themeId) {
-            writeState(normalizeState(saved.state), true);
-            changed = true;
+          let needPushBack = false;
+          if (!userMutatedState && saved.state && typeof saved.state === 'object' && saved.state.themeId) {
+            if (!hasLocalState || srvStTs > localMeta.stateUpdatedAt) {
+              writeState(normalizeState(saved.state), true, srvStTs || Date.now());
+              changed = true;
+            } else if (localMeta.stateUpdatedAt > srvStTs) {
+              needPushBack = true;
+            }
           }
-          if (saved.settings && typeof saved.settings === 'object' && Object.keys(saved.settings).length > 0) {
-            writeSettings({ ...DEFAULT_SETTINGS, ...saved.settings }, true);
-            changed = true;
+          if (!userMutatedSettings && saved.settings && typeof saved.settings === 'object' && Object.keys(saved.settings).length > 0) {
+            if (!hasLocalSettings || srvCfgTs > localMeta.settingsUpdatedAt) {
+              writeSettings({ ...DEFAULT_SETTINGS, ...saved.settings }, true, srvCfgTs || Date.now());
+              changed = true;
+            } else if (localMeta.settingsUpdatedAt > srvCfgTs) {
+              needPushBack = true;
+            }
           }
           if (changed) applyAll();
-          else pushPrefsToDaemon();
+          if (needPushBack || (!saved.state && !saved.settings)) pushPrefsToDaemon();
         })
         .catch(() => {});
     }

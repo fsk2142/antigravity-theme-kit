@@ -4,7 +4,7 @@
  * 68px 春日紫陌繁花互动舞台：
  * - 与待机态 composerDecor 无缝统一的浅紫薰衣草草坡与随风轻摆的嫩草花蕾
  * - 四款水粉春花（薰衣草 / 风信子 / 桔梗 / 鸢尾）双层景深错峰盛放，永不空场
- * - 春风拂陌行进波：间歇轻风划过极淡紫风丝带，花草依次低伏摇曳并扬起花瓣与金粉
+ * - 四态春日天气（暖阳花开 35% / 春风拂陌 35% / 落英阵风 20% / 春雨绵绵 10%）+ 雨后初晴繁花盛放 + 蝶蜂避雨机制
  * - 彩蝶栖花与毛绒蜜蜂：三只手绘渐变彩蝶与一只小蜜蜂在花丛间翩跹穿行，真实停落在花冠上吸蜜（压弯花茎并激起花粉微光）
  */
 ;(() => {
@@ -48,9 +48,26 @@
     const easeInCubic = (t) => t * t * t;
 
     // ─── 春日紫陌舞台状态 ───
+    // 四态春日天气：暖阳花开 35% / 春风拂陌 35% / 落英阵风 20% / 春雨绵绵 10%
+    const SPRING_WEATHER_CFG = {
+      sunny:  { rain: 0.0, gustMult: 0.50, breezeMin: 9.0, breezeMax: 15.0, danceMin: 14.0, danceMax: 22.0, bloomBonus: 2, minDur: 18, maxDur: 28 },
+      breeze: { rain: 0.0, gustMult: 1.00, breezeMin: 4.5, breezeMax: 7.5,  danceMin: 20.0, danceMax: 30.0, bloomBonus: 0, minDur: 18, maxDur: 28 },
+      gust:   { rain: 0.0, gustMult: 1.78, breezeMin: 1.8, breezeMax: 3.2,  danceMin: 24.0, danceMax: 36.0, bloomBonus: 0, minDur: 12, maxDur: 18 },
+      rain:   { rain: 1.0, gustMult: 0.65, breezeMin: 8.0, breezeMax: 13.0, danceMin: 24.0, danceMax: 36.0, bloomBonus: 1, minDur: 13, maxDur: 20 },
+    };
+
     const meadow = {
       width: 0,
       time: 0,
+      weatherMode: 'auto', // 'auto' | 'sunny' | 'breeze' | 'gust' | 'rain'
+      weather: 'sunny',
+      weatherTimer: 18,
+      rainIntensity: 0,
+      moisture: 0.2,       // 春雨滋润度 (0..1)，雨后放晴触发繁花微光
+      rainSheltering: false,
+      postRainDelay: 0,
+      sunMotes: [],        // 暖阳金色浮尘微光
+      raindrops: [],       // 春雨绵绵细雨丝
       flowers: [],
       grass: [],
       petals: [],      // 舞台花瓣与花粉微光
@@ -79,6 +96,20 @@
       pendingCommand: null,
     };
 
+    const pickNextSpringWeather = (cur) => {
+      if (cur === 'rain' || meadow.rainSheltering) {
+        const r = Math.random();
+        if (r < 0.68) return 'sunny';
+        if (r < 0.90) return 'breeze';
+        return 'gust';
+      }
+      const r = Math.random();
+      if (r < 0.35) return 'sunny';
+      if (r < 0.70) return 'breeze';
+      if (r < 0.90) return 'gust';
+      return 'rain';
+    };
+
     const pickFlowerX = (w, existing) => {
       const margin = 36;
       const span = Math.max(80, w - margin * 2);
@@ -86,7 +117,7 @@
       let bestMinDist = -1;
       for (let tries = 0; tries < 14; tries += 1) {
         const cand = margin + Math.random() * span;
-        let minD = 9999;
+        let minD = 1e5;
         for (const f of existing) {
           if (f.dead) continue;
           const d = Math.abs(f.x - cand);
@@ -249,16 +280,29 @@
       if (meadow.dandelions.length === 0) {
         for (let i = 0; i < 3; i += 1) spawnDandelion(w, true);
       }
+      if (meadow.sunMotes.length === 0) {
+        const mn = Math.max(8, Math.min(18, Math.round(w / 52)));
+        for (let i = 0; i < mn; i += 1) {
+          meadow.sunMotes.push({
+            x: 20 + Math.random() * Math.max(40, w - 40),
+            y: 8 + Math.random() * 38,
+            r: 0.9 + Math.random() * 1.4,
+            phase: Math.random() * TWO_PI,
+            spd: 1.2 + Math.random() * 1.5,
+          });
+        }
+      }
     };
 
-    const triggerBreeze = (w) => {
+    const triggerBreeze = (w, mult = 1.0) => {
       const b = meadow.breeze;
       b.active = true;
       b.x = -80;
-      b.speed = 225 + Math.random() * 55;
-      b.strength = 0.85 + Math.random() * 0.35;
+      b.speed = (225 + Math.random() * 55) * (0.85 + mult * 0.22);
+      b.strength = (0.85 + Math.random() * 0.35) * mult;
       b.ribbons = [];
-      for (let k = 0; k < 3; k += 1) {
+      const rCount = mult > 1.3 ? 5 : 3;
+      for (let k = 0; k < rCount; k += 1) {
         b.ribbons.push({
           offX: -k * 42 - Math.random() * 24,
           y: 12 + k * 15 + (Math.random() - 0.5) * 6,
@@ -315,15 +359,28 @@
     };
 
     // ─── 预览控制接口 ───
-    window.__ATK_VIOLET_CMD__ = (cmd) => {
+    const violetWeatherFn = (mode) => {
+      if (mode === 'auto' || mode === 'sunny' || mode === 'breeze' || mode === 'gust' || mode === 'rain') {
+        meadow.weatherMode = mode;
+        if (mode !== 'auto') meadow.weather = mode;
+      }
+    };
+    const violetCmdFn = (cmd) => {
       meadow.pendingCommand = cmd;
     };
-    window.__ATK_VIOLET_STATUS__ = () => ({
+    const violetStatusFn = () => ({
+      weather: meadow.weather,
+      weatherMode: meadow.weatherMode,
+      rainIntensity: Number(meadow.rainIntensity.toFixed(2)),
+      moisture: Number(meadow.moisture.toFixed(2)),
+      rainSheltering: meadow.rainSheltering,
+      visibleInsects: meadow.butterflies.filter((b) => b.y > -12).length + (meadow.bee && meadow.bee.y > -12 ? 1 : 0),
       bloomCount: meadow.flowers.filter((f) => !f.dead).length,
       breezeActive: meadow.breeze.active,
       perchedButterflies: meadow.butterflies.filter((b) => b.state === 'perch').length,
       petals: meadow.petals.length,
     });
+    // hooks installed after engine.mount succeeds
 
     // ─── 绘制蝴蝶 ───
     const drawButterfly = (ctx, bf, d) => {
@@ -474,7 +531,7 @@
       ctx.restore();
     };
 
-    return engine.mount(api, {
+    const dispose = engine.mount(api, {
       kind: 'spring',
       baseAmbientCount: 22,
       eqHeight: 68,
@@ -495,41 +552,49 @@
       },
       stepAmbient: (p, spd) => {
         p.phase += 0.024 * spd;
-        p.x += (p.vx + Math.sin(p.phase) * 0.42 + (meadow.breeze.active ? 0.55 : 0)) * spd;
-        p.y += p.vy * spd;
-        p.rot += p.vrot * spd;
+        const gustExtra = meadow.weather === 'gust' ? 1.15 : (meadow.breeze.active ? 0.55 : 0);
+        const rainSlow = meadow.weather === 'rain' ? 0.65 : 1.0;
+        p.x += (p.vx + Math.sin(p.phase) * 0.42 + gustExtra) * spd * rainSlow;
+        p.y += p.vy * spd * (meadow.weather === 'rain' ? 1.18 : 1.0);
+        p.rot += p.vrot * spd * (meadow.weather === 'gust' ? 1.7 : 1.0);
       },
       drawAmbient: (() => {
-        const cache = {};
-        const mkPetal = (dark) => {
+        const cache = (meadow._ambCache = {});
+        const mkPetal = (dark, ss) => {
           const cv = document.createElement('canvas');
-          cv.width = 22; cv.height = 22;
+          cv.width = 22 * ss; cv.height = 22 * ss;
           const c = cv.getContext('2d'); if (!c) return cv;
+          c.scale(ss, ss);
           c.translate(11, 11);
           const g = c.createRadialGradient(-1, -2, 0.6, 0, 0, 7.5);
           if (dark) {
-            g.addColorStop(0, '#F5F3FF');
-            g.addColorStop(0.5, '#C4B5FD');
-            g.addColorStop(1, 'rgba(139,92,246,0.55)');
+            g.addColorStop(0, 'rgba(245,243,255,0.36)');
+            g.addColorStop(0.5, 'rgba(196,181,253,0.28)');
+            g.addColorStop(1, 'rgba(139,92,246,0.22)');
           } else {
-            g.addColorStop(0, '#FAF5FF');
-            g.addColorStop(0.5, '#A78BFA');
-            g.addColorStop(1, 'rgba(124,58,237,0.60)');
+            g.addColorStop(0, 'rgba(250,245,255,0.40)');
+            g.addColorStop(0.5, 'rgba(167,139,250,0.30)');
+            g.addColorStop(1, 'rgba(124,58,237,0.24)');
           }
           c.fillStyle = g;
           c.beginPath();
           c.moveTo(0, -6.2);
           c.bezierCurveTo(4.6, -3.4, 4.4, 3.6, 0, 6.2);
           c.bezierCurveTo(-4.4, 3.6, -4.6, -3.4, 0, -6.2);
+          c.closePath();
           c.fill();
+          c.strokeStyle = dark ? 'rgba(196,181,253,0.92)' : 'rgba(124,58,237,0.88)';
+          c.lineWidth = 0.85;
+          c.stroke();
           return cv;
         };
-        const mkPollen = (dark) => {
+        const mkPollen = (dark, ss) => {
           const cv = document.createElement('canvas');
-          cv.width = 14; cv.height = 14;
+          cv.width = 14 * ss; cv.height = 14 * ss;
           const c = cv.getContext('2d'); if (!c) return cv;
+          c.scale(ss, ss);
           const g = c.createRadialGradient(7, 7, 0.5, 7, 7, 5.5);
-          g.addColorStop(0, dark ? 'rgba(254,240,138,0.92)' : 'rgba(250,204,21,0.88)');
+          g.addColorStop(0, dark ? 'rgba(254,240,138,0.62)' : 'rgba(250,204,21,0.58)');
           g.addColorStop(1, 'rgba(250,204,21,0)');
           c.fillStyle = g;
           c.beginPath();
@@ -537,24 +602,34 @@
           c.fill();
           return cv;
         };
-        const get = (dark) => {
-          const k = dark ? 'd' : 'l';
+        const get = (dark, ss) => {
+          const k = (dark ? 'd' : 'l') + ss;
           if (cache[k]) return cache[k];
-          return (cache[k] = { petal: mkPetal(dark), pollen: mkPollen(dark) });
+          return (cache[k] = { petal: mkPetal(dark, ss), pollen: mkPollen(dark, ss) });
         };
-        return (ctx, p, dark) => {
-          const spMap = get(dark);
+        return (ctx, p, dark, _rrect, effScale) => {
+          const ss = (effScale || 1) > 4.0 ? 8 : 4;
+          const spMap = get(dark, ss);
           const img = spMap[p.kind] || spMap.petal;
-          const sz = img.width * p.size;
+          const sz = (img.width / ss) * p.size;
           ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz);
         };
       })(),
       drawCustomDock: (ctx, entry, w, h, spd, d) => {
-        initMeadow(w);
-        const dt = Math.min(0.05, 0.0167 * spd);
-        meadow.time += dt;
+        const dt = Math.min(0.05, 0.0167 * Math.max(0, spd || 0));
+        if (dt <= 0) {
+          if (!meadow.width) initMeadow(w);
+        } else {
+          initMeadow(w);
+          meadow.time += dt;
+        }
         const baseY = h + 1;
+        const sw = SPRING_WEATHER_CFG[meadow.weather] || SPRING_WEATHER_CFG.sunny;
+        const weatherOn = entry._weatherOn !== false;
+        const actorsOn = entry._actorsOn !== false;
+        const b = meadow.breeze;
 
+        if (dt > 0) {
         // 处理预览按钮指令
         if (meadow.pendingCommand) {
           const cmd = meadow.pendingCommand;
@@ -581,26 +656,119 @@
           }
         }
 
-        // 1) 更新春风行进波
-        const b = meadow.breeze;
+        // 0) 四态春日天气状态机（暖阳花开 35% / 春风拂陌 35% / 落英阵风 20% / 春雨绵绵 10%）
+        const prevWeather = meadow.weather;
+        if (!weatherOn) {
+          meadow.weather = 'sunny';
+          meadow.rainIntensity = 0;
+          meadow.breeze.active = false;
+          meadow.raindrops.length = 0;
+          meadow.dandelions.length = 0;
+          meadow.petals.length = 0;
+        } else if (meadow.weatherMode === 'auto') {
+          meadow.weatherTimer -= dt;
+          if (meadow.weatherTimer <= 0) {
+            meadow.weather = pickNextSpringWeather(meadow.weather);
+            const nc = SPRING_WEATHER_CFG[meadow.weather] || SPRING_WEATHER_CFG.sunny;
+            meadow.weatherTimer = nc.minDur + Math.random() * (nc.maxDur - nc.minDur);
+          }
+        } else {
+          meadow.weather = meadow.weatherMode;
+        }
+        const swCur = SPRING_WEATHER_CFG[meadow.weather] || SPRING_WEATHER_CFG.sunny;
+        meadow.rainIntensity += (swCur.rain - meadow.rainIntensity) * Math.min(1, dt * 1.6);
+
+        if (meadow.weather === 'rain') {
+          meadow.moisture = Math.min(1.0, meadow.moisture + dt * 0.12);
+          meadow.rainSheltering = true;
+          meadow.postRainDelay = 5.0 + Math.random() * 2.5;
+          if (meadow.dance.active) meadow.dance.active = false;
+        } else {
+          meadow.moisture = Math.max(0.12, meadow.moisture - dt * 0.035);
+          if (meadow.rainSheltering && (meadow.weather === 'sunny' || meadow.weather === 'breeze')) {
+            if (meadow.postRainDelay > 0) {
+              meadow.postRainDelay = Math.max(0, meadow.postRainDelay - dt);
+            }
+            if (meadow.postRainDelay <= 0) {
+              meadow.rainSheltering = false;
+              // 雨后初晴繁花微光：温和放晴一段后再绽放光环并迎回蝶蜂
+              if (meadow.moisture >= 0.25) {
+                for (const fl of meadow.flowers) {
+                  if (!fl.dead && Math.random() < 0.75) {
+                    spawnBloomHalo(fl.x, baseY - fl.h * 0.72);
+                    spawnDewdrop(fl.x + (Math.random() - 0.5) * fl.w * 0.35, baseY - fl.h * 0.65);
+                  }
+                }
+              }
+              for (const bf of meadow.butterflies) {
+                bf.state = 'fly';
+                bf.targetFlower = null;
+                bf.timer = 1.6 + Math.random() * 2.2;
+                bf.y = -6 - Math.random() * 10;
+                bf.vy = 18 + Math.random() * 10;
+              }
+              if (meadow.bee) {
+                meadow.bee.state = 'fly';
+                meadow.bee.targetFlower = null;
+                meadow.bee.retargetTimer = 1.0;
+                meadow.bee.y = -6;
+                meadow.bee.vy = 18;
+              }
+            }
+          }
+        }
+
+        // 更新春雨细丝
+        if (meadow.rainIntensity > 0.05) {
+          const spProb = meadow.rainIntensity * (w / 420) * 8.5 * dt;
+          const nSp = Math.floor(spProb) + (Math.random() < (spProb % 1) ? 1 : 0);
+          for (let i = 0; i < nSp; i += 1) {
+            if (meadow.raindrops.length >= 28) break;
+            meadow.raindrops.push({
+              x: 16 + Math.random() * Math.max(40, w - 32),
+              y: -8 - Math.random() * 10,
+              vx: -22,
+              vy: 145 + Math.random() * 48,
+              len: 8 + Math.random() * 4.5,
+              alpha: 0.42 + Math.random() * 0.24,
+            });
+          }
+        }
+        for (let i = meadow.raindrops.length - 1; i >= 0; i -= 1) {
+          const rd = meadow.raindrops[i];
+          rd.x += rd.vx * dt;
+          rd.y += rd.vy * dt;
+          if (rd.y >= h - 4 || rd.x < -20) {
+            if (Math.random() < 0.14) spawnDewdrop(rd.x, Math.max(12, h - 18));
+            meadow.raindrops.splice(i, 1);
+          }
+        }
+
+        // 1) 更新春风行进波（随天气强度联动）
         if (b.active) {
           b.x += b.speed * dt;
-          if (Math.random() < 0.35 * dt * 60 && b.x > 0 && b.x < w) {
-            spawnStagePetal(b.x + (Math.random() - 0.5) * 40, 14 + Math.random() * 34, Math.random() < 0.35, 34);
+          const petalProb = meadow.weather === 'gust' ? 0.72 : 0.35;
+          if (Math.random() < petalProb * dt * 60 && b.x > 0 && b.x < w) {
+            spawnStagePetal(b.x + (Math.random() - 0.5) * 40, 14 + Math.random() * 34, Math.random() < 0.30, meadow.weather === 'gust' ? 56 : 34);
           }
           if (b.x > w + 160) {
             b.active = false;
-            b.cooldown = 7.5 + Math.random() * 8.5;
+            b.cooldown = sw.breezeMin + Math.random() * (sw.breezeMax - sw.breezeMin);
           }
         } else {
           b.cooldown -= dt;
-          if (b.cooldown <= 0) triggerBreeze(w);
+          if (b.cooldown <= 0) triggerBreeze(w, swCur.gustMult);
         }
+        } // end if (dt > 0) state updates
 
         ctx.save();
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
+        ctx.imageSmoothingQuality = 'medium';
         ctx.globalAlpha = entry.alpha;
+        if (dt <= 0 && meadow.width > 0 && Math.abs(w - meadow.width) >= 2) {
+          ctx.scale(w / meadow.width, 1);
+          w = meadow.width;
+        }
 
         // 2) 清新春日嫩绿双层草坡底座（左右 24px 平滑收口 + 与待机态 1:1 统一嫩绿草坡）
         const vbEdgeTaper = (x) => {
@@ -708,7 +876,8 @@
 
         // 4) 更新并分层绘制四款水粉春花（永不空场，错峰更替）
         const imgs = getFlowerImgs();
-        const targetCount = Math.max(6, Math.min(11, Math.round(w / 78)));
+        if (dt > 0) {
+        const targetCount = Math.max(6, Math.min(13, Math.round(w / 78) + (sw.bloomBonus || 0)));
         for (let i = meadow.flowers.length - 1; i >= 0; i -= 1) {
           const fl = meadow.flowers[i];
           fl.age += dt;
@@ -746,6 +915,7 @@
         }
         while (meadow.flowers.length < targetCount) {
           meadow.flowers.push(createFlower(w, meadow.flowers, false));
+        }
         }
 
         // 先画远景层 (layer 0)，再画近景层 (layer 1)
@@ -798,17 +968,7 @@
           ctx.lineCap = 'round';
           for (const rb of b.ribbons) {
             const rx = b.x + rb.offX;
-            const g = ctx.createLinearGradient(rx - rb.len, rb.y, rx, rb.y);
-            if (d) {
-              g.addColorStop(0, 'rgba(196,181,253,0)');
-              g.addColorStop(0.55, 'rgba(221,214,254,0.30)');
-              g.addColorStop(1, 'rgba(245,243,255,0)');
-            } else {
-              g.addColorStop(0, 'rgba(167,139,250,0)');
-              g.addColorStop(0.55, 'rgba(139,92,246,0.24)');
-              g.addColorStop(1, 'rgba(196,181,253,0)');
-            }
-            ctx.strokeStyle = g;
+            ctx.strokeStyle = d ? 'rgba(221,214,254,0.26)' : 'rgba(139,92,246,0.22)';
             ctx.lineWidth = 1.1;
             ctx.beginPath();
             for (let s = 0; s <= 12; s += 1) {
@@ -862,8 +1022,8 @@
           ctx.restore();
         }
 
-        if (Math.random() < (b.active ? 0.06 : 0.014) * dt * 60) spawnDandelion(w, false);
-        for (let i = meadow.dandelions.length - 1; i >= 0; i -= 1) {
+        if (weatherOn && Math.random() < (b.active ? 0.06 : 0.014) * dt * 60) spawnDandelion(w, false);
+        for (let i = meadow.dandelions.length - 1; weatherOn && i >= 0; i -= 1) {
           const dl = meadow.dandelions[i];
           dl.phase += dt * 2.4;
           const windBoost = b.active ? 32 : 0;
@@ -874,11 +1034,44 @@
           drawDandelion(ctx, dl, d);
         }
 
-        // 6) 双蝶共舞调度 + 更新与绘制停花彩蝶
+        // 5.8) 暖阳金色浮尘微光（晴天）与春雨绵绵细雨丝（雨天）
+        if (weatherOn && meadow.weather === 'sunny') {
+          ctx.save();
+          for (const mt of meadow.sunMotes) {
+            const pulse = 0.5 + 0.5 * Math.sin(meadow.time * mt.spd + mt.phase);
+            const a = pulse * 0.45 * entry.alpha;
+            if (a < 0.05) continue;
+            const mx = mt.x + Math.sin(meadow.time * 0.7 + mt.phase) * 4;
+            const my = mt.y + Math.cos(meadow.time * 0.9 + mt.phase) * 2.5;
+            ctx.fillStyle = d ? `rgba(254,240,138,${a.toFixed(3)})` : `rgba(250,204,21,${(a * 0.85).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(mx, my, mt.r, 0, TWO_PI);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+        if (meadow.raindrops.length > 0) {
+          ctx.save();
+          ctx.lineCap = 'round';
+          for (const rd of meadow.raindrops) {
+            const dx = (rd.vx / rd.vy) * rd.len;
+            ctx.strokeStyle = d ? `rgba(221,214,254,${(rd.alpha * entry.alpha).toFixed(3)})` : `rgba(139,92,246,${(rd.alpha * 0.75 * entry.alpha).toFixed(3)})`;
+            ctx.lineWidth = 0.95;
+            ctx.beginPath();
+            ctx.moveTo(rd.x - dx, rd.y - rd.len);
+            ctx.lineTo(rd.x, rd.y);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 6) 双蝶共舞调度 + 更新与绘制停花彩蝶（春雨避雨 / 阵风谨慎 / 暖阳高频共舞）
         const dn = meadow.dance;
-        if (dn.active) {
+        if (!actorsOn) {
+          dn.active = false;
+        } else if (dn.active) {
           dn.timer += dt;
-          if (Math.random() < 0.14 * dt * 60) {
+          if (weatherOn && Math.random() < 0.14 * dt * 60) {
             spawnStagePetal(dn.cx + (Math.random() - 0.5) * 26, dn.cy + (Math.random() - 0.5) * 14, true, 0);
           }
           if (dn.timer >= dn.dur) {
@@ -894,17 +1087,41 @@
               }
             }
           }
-        } else {
+        } else if (!meadow.rainSheltering && meadow.weather !== 'gust' && meadow.weather !== 'rain') {
           dn.cooldown -= dt;
-          if (dn.cooldown <= 0) startButterflyDance(w);
+          if (dn.cooldown <= 0) {
+            startButterflyDance(w);
+            dn.cooldown = sw.danceMin + Math.random() * (sw.danceMax - sw.danceMin);
+          }
         }
 
-        for (let bi = 0; bi < meadow.butterflies.length; bi += 1) {
+        for (let bi = 0; actorsOn && bi < meadow.butterflies.length; bi += 1) {
           const bf = meadow.butterflies[bi];
+          if (meadow.rainSheltering || meadow.weather === 'rain') {
+            bf.state = 'shelter';
+            bf.targetFlower = null;
+            bf.wingPhase += dt * 21;
+            if (bf.y > -22) {
+              bf.vx += (((bi % 2 === 0 ? -1 : 1) * 32) - bf.vx) * Math.min(1, dt * 4);
+              bf.vy += (-42 - bf.vy) * Math.min(1, dt * 5);
+              bf.x += bf.vx * dt;
+              bf.y += bf.vy * dt;
+              if (Math.abs(bf.vx) > 2) bf.dir = bf.vx >= 0 ? 1 : -1;
+              drawButterfly(ctx, bf, d);
+            }
+            continue;
+          }
+          if (meadow.weather === 'gust' && bf.state === 'perch' && b.active) {
+            bf.state = 'fly';
+            bf.targetFlower = null;
+            bf.timer = 3.2;
+            bf.vx = 48;
+            bf.vy = -22;
+          }
           if (bf.state === 'dance' && dn.active) {
-            bf.wingPhase += dt * 22;
+            bf.wingPhase += dt * 18;
             const role = bi === dn.pair[0] ? 0 : 1;
-            const ang = dn.timer * 3.6 + role * Math.PI;
+            const ang = dn.timer * 2.8 + role * Math.PI;
             const tx = dn.cx + Math.cos(ang) * 18;
             const ty = dn.cy + Math.sin(ang * 2) * 7.5;
             bf.vx = (tx - bf.x) * 6;
@@ -920,14 +1137,14 @@
             continue;
           }
           if (bf.state === 'perch') {
-            bf.wingPhase += dt * 3.8;
+            bf.wingPhase += dt * 3.1;
             bf.timer -= dt;
             const fl = bf.targetFlower;
             if (!fl || fl.dead || fl.age - fl.delay > fl.growDur + fl.holdDur - 0.5 || bf.timer <= 0) {
               bf.state = 'fly';
               bf.targetFlower = null;
-              bf.timer = 2.6 + Math.random() * 3.2;
-              bf.vx = (Math.random() < 0.5 ? 1 : -1) * (28 + Math.random() * 18);
+              bf.timer = 3.2 + Math.random() * 3.6;
+              bf.vx = (Math.random() < 0.5 ? 1 : -1) * (18 + Math.random() * 12);
               bf.vy = -18 - Math.random() * 12;
             } else {
               const pos = getFlowerCrownPos(fl, baseY);
@@ -938,7 +1155,7 @@
               }
             }
           } else {
-            bf.wingPhase += dt * 19.5;
+            bf.wingPhase += dt * 16.5;
             bf.timer -= dt;
             if (bf.timer <= 0 && !bf.targetFlower) {
               // 挑一朵正在盛开的花准备停落
@@ -959,11 +1176,11 @@
               const dist = Math.hypot(dx, dy);
               if (dist < 6.5) {
                 bf.state = 'perch';
-                bf.timer = 2.4 + Math.random() * 2.4;
+                bf.timer = 2.6 + Math.random() * 2.4;
                 bf.targetFlower.landVel += 4.2; // 轻盈压弯花茎！
                 spawnStagePetal(pos.x, pos.y - 2, true, 0);
               } else {
-                const sp = Math.min(54, 26 + dist * 0.55);
+                const sp = Math.min(44, 22 + dist * 0.46);
                 bf.vx += ((dx / dist) * sp - bf.vx) * Math.min(1, dt * 4.5);
                 bf.vy += ((dy / dist) * sp - bf.vy) * Math.min(1, dt * 4.5);
               }
@@ -983,10 +1200,20 @@
         }
 
         // 7) 更新与绘制真实停花采蜜的小蜜蜂
-        if (meadow.bee) {
+        if (actorsOn && meadow.bee) {
           const bee = meadow.bee;
-          bee.wingPhase += dt * (bee.state === 'sip' ? 32 : 48);
-          bee.hoverPhase += dt * 4.6;
+          if (meadow.rainSheltering || meadow.weather === 'rain') {
+            bee.state = 'shelter';
+            bee.targetFlower = null;
+            bee.wingPhase += dt * 52;
+            if (bee.y > -22) {
+              bee.vy += (-46 - bee.vy) * Math.min(1, dt * 5);
+              bee.y += bee.vy * dt;
+              drawBee(ctx, bee, d);
+            }
+          } else {
+          bee.wingPhase += dt * (bee.state === 'sip' ? 27 : 39);
+          bee.hoverPhase += dt * 3.8;
           if (bee.state === 'sip') {
             bee.sipTimer -= dt;
             const fl = bee.targetFlower;
@@ -1026,15 +1253,15 @@
               const dist = Math.hypot(bee.targetX - bee.x, bee.targetY - bee.y);
               if (dist < 6.0) {
                 bee.state = 'sip';
-                bee.sipTimer = 1.6 + Math.random() * 1.4;
+                bee.sipTimer = 1.8 + Math.random() * 1.5;
                 bee.targetFlower.landVel += 3.2; // 采蜜轻抖花茎
                 spawnStagePetal(pos.x, pos.y - 3, true, 0);
               }
             }
             const dx = bee.targetX - bee.x;
             const dy = (bee.targetY + Math.sin(bee.hoverPhase) * 2.8) - bee.y;
-            bee.vx += (dx * 1.8 - bee.vx) * Math.min(1, dt * 3.6);
-            bee.vy += (dy * 2.1 - bee.vy) * Math.min(1, dt * 4.0);
+            bee.vx += (dx * 1.5 - bee.vx) * Math.min(1, dt * 3.2);
+            bee.vy += (dy * 1.75 - bee.vy) * Math.min(1, dt * 3.4);
             bee.x += bee.vx * dt;
             bee.y += bee.vy * dt;
             if (Math.abs(bee.vx) > 2) bee.dir = bee.vx >= 0 ? 1 : -1;
@@ -1042,11 +1269,12 @@
               spawnStagePetal(bee.x - bee.dir * 4, bee.y + 1, true, 0);
             }
           }
-          drawBee(ctx, bee, d);
+            drawBee(ctx, bee, d);
+          }
         }
 
         // 8) 飘散花瓣与金色花粉微光
-        for (let i = meadow.petals.length - 1; i >= 0; i -= 1) {
+        for (let i = meadow.petals.length - 1; weatherOn && i >= 0; i -= 1) {
           const pt = meadow.petals[i];
           pt.life += dt;
           if (pt.life >= pt.maxLife) {
@@ -1083,7 +1311,42 @@
       },
       onDisposeExtra: () => {
         releaseFlowerImgs();
+        meadow.flowers.length = 0;
+        meadow.butterflies.length = 0;
+        meadow.petals.length = 0;
+        meadow.grass.length = 0;
+        meadow.sunMotes.length = 0;
+        meadow.dandelions.length = 0;
+        meadow.halos.length = 0;
+        meadow.dewdrops.length = 0;
+        meadow.bee = null;
+        if (meadow.breeze && Array.isArray(meadow.breeze.ribbons)) meadow.breeze.ribbons.length = 0;
+        if (Array.isArray(meadow.raindrops)) meadow.raindrops.length = 0;
+        meadow.width = 0;
+        meadow.time = 0;
+        meadow.weatherMode = 'auto';
+        meadow.weather = 'sunny';
+        meadow.weatherTimer = 18;
+        meadow.rainIntensity = 0;
+        meadow.moisture = 0.2;
+        meadow.rainSheltering = false;
+        meadow.postRainDelay = 0;
+        meadow.pendingCommand = null;
+        if (meadow.dance) { meadow.dance.active = false; meadow.dance.timer = 0; meadow.dance.dur = 0; meadow.dance.cx = 0; meadow.dance.cy = 0; meadow.dance.pair = null; }
+        if (meadow.breeze) { meadow.breeze.active = false; meadow.breeze.x = -120; meadow.breeze.strength = 0; meadow.breeze.speed = 0; meadow.breeze.cooldown = 5.5; }
+        if (meadow._ambCache) {
+          for (const k of Object.keys(meadow._ambCache)) delete meadow._ambCache[k];
+        }
+        if (window.__ATK_VIOLET_WEATHER__ === violetWeatherFn) delete window.__ATK_VIOLET_WEATHER__;
+        if (window.__ATK_VIOLET_CMD__ === violetCmdFn) delete window.__ATK_VIOLET_CMD__;
+        if (window.__ATK_VIOLET_STATUS__ === violetStatusFn) delete window.__ATK_VIOLET_STATUS__;
       },
     });
+    if (dispose) {
+      window.__ATK_VIOLET_WEATHER__ = violetWeatherFn;
+      window.__ATK_VIOLET_CMD__ = violetCmdFn;
+      window.__ATK_VIOLET_STATUS__ = violetStatusFn;
+    }
+    return dispose;
   };
 })();

@@ -54,14 +54,20 @@
       width: 0,
       cols: 0,
       depth: null,       // 当前实时积雪厚度 (px)
-      targetBase: 6.2,   // 当前环境基础雪厚 (6.2 ~ 15.0)
-      maxDepth: 15.2,
+      targetBase: 6.2,   // 当前环境基础雪厚 (5.4 ~ 16.2)
+      maxDepth: 16.5,
       minDepth: 2.0,
-      weather: 'light',  // 'clear' | 'light' | 'heavy'
+      weather: 'light',  // 'clear'(35%) | 'light'(35%) | 'moderate'(20%) | 'blizzard'(10%)
       weatherLocked: false,
       weatherTimer: 0,
-      weatherDur: 32,
+      weatherDur: 28,
       taskElapsed: 0,
+      blizzardWalkedOnce: false,   // 暴风雪期间是否已有小狗艰难走过一次
+      blizzardHibernating: false,
+      postBlizzardDelay: 0,  // 暴风雪走过一次后蛰伏，直到晴天雪层融薄才重新出来玩
+      _modWaitApplied: false,
+      windStreaks: [],
+      streakAcc: 0,
       flakes: [],        // 顶边 62px 空间内飘落的小雪粒
       bursts: [],        // 踩雪飞溅 & 摇身子抖落的雪粒
       pendingShakeAll: false,
@@ -94,7 +100,7 @@
         snowSys.depth[i] = old && i < old.length ? old[i] : baseContour(x, snowSys.targetBase) * tap;
       }
       if (snowSys.flakes.length === 0) {
-        for (let i = 0; i < 34; i += 1) {
+        for (let i = 0; i < 58; i += 1) {
           snowSys.flakes.push({
             x: Math.random() * w,
             y: Math.random() * 58,
@@ -170,34 +176,90 @@
       }
     };
 
-    const stepSnowWorld = (w, h, groundY, dtSec, cast) => {
+    const setSnowWeather = (nextW) => {
+      const normalized = nextW === 'heavy' ? 'blizzard' : nextW;
+      snowSys.weather = normalized;
+      snowSys.weatherTimer = 0;
+      snowSys._modWaitApplied = false;
+      if (normalized === 'clear') {
+        snowSys.weatherDur = 26 + Math.random() * 18;
+      } else if (normalized === 'light') {
+        snowSys.weatherDur = 24 + Math.random() * 18;
+      } else if (normalized === 'moderate') {
+        snowSys.weatherDur = 20 + Math.random() * 14;
+      } else {
+        // 'blizzard' 暴风雪：重置“暴风雪走过一次”标记，让小狗艰难走过一趟后再蛰伏
+        snowSys.weatherDur = 18 + Math.random() * 8;
+        snowSys.blizzardWalkedOnce = false;
+      }
+    };
+
+    const rollNextSnowWeather = () => {
+      const r = Math.random();
+      // 暴风雪刚结束且小狗正在等晴天融雪时，适度提高放晴概率且不连续暴风雪
+      if (snowSys.blizzardHibernating && snowSys.targetBase >= 10.5) {
+        if (r < 0.56) return 'clear';
+        if (r < 0.84) return 'light';
+        return 'moderate';
+      }
+      if (r < 0.35) return 'clear';
+      if (r < 0.70) return 'light';
+      if (r < 0.90) return 'moderate';
+      return 'blizzard';
+    };
+
+    const stepSnowWorld = (w, h, groundY, dtSec, cast, directorState = null) => {
+      if (!dtSec || dtSec <= 0) {
+        if (!snowSys.depth) ensureSnowField(w);
+        return;
+      }
       ensureSnowField(w);
-      const dt = Math.min(0.05, Math.max(0.005, dtSec));
+      const dt = Math.min(0.05, dtSec);
       snowSys.taskElapsed += dt;
 
-      // 自动天气微轮换（未手动锁定时）
-      if (!snowSys.weatherLocked) {
+      const weatherOn = typeof api.getSetting === 'function' ? api.getSetting('stageWeather') !== false : true;
+      if (!weatherOn) {
+        snowSys.weather = 'clear';
+        snowSys.flakes.length = 0;
+      } else if (!snowSys.weatherLocked) {
+        // 自动四档天气轮换（晴天 35% / 小雪 35% / 中雪 20% / 暴风雪 10%）
         snowSys.weatherTimer += dt;
         if (snowSys.weatherTimer >= snowSys.weatherDur) {
-          snowSys.weatherTimer = 0;
-          const r = Math.random();
-          if (snowSys.taskElapsed > 35) {
-            snowSys.weather = r < 0.22 ? 'clear' : (r < 0.65 ? 'light' : 'heavy');
-          } else {
-            snowSys.weather = r < 0.35 ? 'clear' : (r < 0.78 ? 'light' : 'heavy');
-          }
-          snowSys.weatherDur = 24 + Math.random() * 20;
+          setSnowWeather(rollNextSnowWeather());
         }
       }
 
-      // 下雪天随任务时长缓慢增厚雪层
-      const growRate = snowSys.weather === 'heavy' ? 0.34 : (snowSys.weather === 'light' ? 0.13 : 0);
-      if (growRate > 0) {
-        snowSys.targetBase = Math.min(snowSys.maxDepth - 1.2, snowSys.targetBase + growRate * dt);
+      const wth = snowSys.weather;
+      const isBlizzard = wth === 'blizzard';
+      const isModerate = wth === 'moderate';
+      const isLight = wth === 'light';
+      const isClear = wth === 'clear';
+
+      // 雪层厚度变化：小雪极缓不明显，中雪稳步提升，暴风雪快速增厚，晴天缓慢融化变薄
+      if (isBlizzard) {
+        snowSys.targetBase = Math.min(snowSys.maxDepth - 0.6, snowSys.targetBase + 0.56 * dt);
+      } else if (isModerate) {
+        snowSys.targetBase = Math.min(snowSys.maxDepth - 1.2, snowSys.targetBase + 0.14 * dt);
+      } else if (isLight) {
+        snowSys.targetBase = Math.min(snowSys.maxDepth - 2.2, snowSys.targetBase + 0.026 * dt);
+      } else if (isClear) {
+        // 晴天阳光融雪，雪层逐渐变薄
+        if (snowSys.targetBase > 5.4) {
+          snowSys.targetBase = Math.max(5.4, snowSys.targetBase - 0.28 * dt);
+        }
+        // 暴风雪蛰伏解除条件：晴天且雪层已变薄到舒适厚度，再经过 5~7.5 秒晴朗缓和期小狗才出来玩
+        if (snowSys.blizzardHibernating && snowSys.targetBase <= 8.8) {
+          snowSys.blizzardHibernating = false;
+          snowSys.blizzardWalkedOnce = false;
+          snowSys.postBlizzardDelay = 5.0 + Math.random() * 2.5;
+          if (directorState) {
+            directorState.cooldown = Math.max(directorState.cooldown || 0, snowSys.postBlizzardDelay);
+          }
+        }
       }
 
-      // 雪面平滑 + 下雪自动填平旧脚印
-      const healRate = snowSys.weather === 'heavy' ? 0.22 : (snowSys.weather === 'light' ? 0.095 : 0.015);
+      // 雪面平滑 + 下雪填平旧脚印 / 晴天顺着 targetBase 同步融薄
+      const healRate = isBlizzard ? 0.34 : (isModerate ? 0.16 : (isLight ? 0.065 : 0.18));
       const dArr = snowSys.depth;
       for (let i = 1; i < snowSys.cols - 1; i += 1) {
         const x = i * SNOW_STEP;
@@ -205,8 +267,8 @@
         const goal = baseContour(x, snowSys.targetBase) * tap;
         if (dArr[i] < goal) {
           dArr[i] += (goal - dArr[i]) * Math.min(1, healRate * dt * 2.4);
-        } else if (dArr[i] > goal + 1.8) {
-          dArr[i] -= (dArr[i] - goal) * Math.min(1, 0.12 * dt);
+        } else if (dArr[i] > goal + (isClear ? 0.15 : 1.6)) {
+          dArr[i] -= (dArr[i] - goal) * Math.min(1, (isClear ? 0.42 : 0.14) * dt);
         }
       }
       // 轻度邻域松软平滑（避免锯齿）
@@ -215,22 +277,50 @@
         dArr[i] = avg;
       }
 
+      // 暴风雪 / 中雪风纹丝带
+      if (isBlizzard || isModerate) {
+        snowSys.streakAcc += dt;
+        const interval = isBlizzard ? 0.24 : 1.45;
+        if (snowSys.streakAcc >= interval) {
+          snowSys.streakAcc = 0;
+          snowSys.windStreaks.push({
+            x: w + 24,
+            y: 6 + Math.random() * Math.max(18, groundY - 8),
+            len: isBlizzard ? (62 + Math.random() * 58) : (40 + Math.random() * 34),
+            vx: -(isBlizzard ? (250 + Math.random() * 110) : (130 + Math.random() * 45)),
+            vy: isBlizzard ? (22 + Math.random() * 18) : (8 + Math.random() * 8),
+            life: isBlizzard ? 1.05 : 1.25,
+            maxLife: isBlizzard ? 1.05 : 1.25,
+            blizzard: isBlizzard,
+          });
+        }
+      }
+      for (let i = snowSys.windStreaks.length - 1; i >= 0; i -= 1) {
+        const s = snowSys.windStreaks[i];
+        s.life -= dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        if (s.life <= 0 || s.x < -140) snowSys.windStreaks.splice(i, 1);
+      }
+
       // 步进顶边局地小雪花
-      const activeFlakes = snowSys.weather === 'heavy' ? 34 : (snowSys.weather === 'light' ? 18 : 0);
-      const windX = snowSys.weather === 'heavy' ? -0.55 : -0.22;
+      const activeFlakes = isBlizzard ? 58 : (isModerate ? 34 : (isLight ? 16 : 0));
+      const windX = isBlizzard ? -2.25 : (isModerate ? -0.52 : -0.20);
+      const fallMul = isBlizzard ? 1.65 : (isModerate ? 1.18 : 0.85);
+      const flakeAdd = isBlizzard ? 0.24 : (isModerate ? 0.085 : 0.022);
       for (let i = 0; i < activeFlakes; i += 1) {
         const fl = snowSys.flakes[i];
         if (!fl) continue;
-        fl.phase += dt * 2.4;
-        fl.x += (fl.vx + windX + Math.sin(fl.phase) * 0.28) * (dt * 60);
-        fl.y += fl.vy * (snowSys.weather === 'heavy' ? 1.32 : 0.92) * (dt * 60);
-        if (fl.x < -6) fl.x = w + 4;
-        if (fl.x > w + 6) fl.x = -4;
+        fl.phase += dt * (isBlizzard ? 4.2 : 2.4);
+        fl.x += (fl.vx + windX + Math.sin(fl.phase) * (isBlizzard ? 0.45 : 0.28)) * (dt * 60);
+        fl.y += fl.vy * fallMul * (dt * 60);
+        if (fl.x < -8) fl.x = w + 6;
+        if (fl.x > w + 8) fl.x = -6;
         const surfY = groundY - getSnowDepthAt(fl.x);
         if (fl.y >= surfY) {
           const ci = Math.max(2, Math.min(snowSys.cols - 3, Math.round(fl.x / SNOW_STEP)));
           const tap = edgeTaper(fl.x, w);
-          dArr[ci] = Math.min(snowSys.maxDepth * tap, dArr[ci] + (snowSys.weather === 'heavy' ? 0.16 : 0.08) * tap);
+          dArr[ci] = Math.min(snowSys.maxDepth * tap, dArr[ci] + flakeAdd * tap);
           fl.x = Math.random() * w;
           fl.y = -2 - Math.random() * 14;
         }
@@ -247,13 +337,73 @@
         if (b.y > groundY) b.life = 0;
       }
 
-      // 联动每只小狗：踩雪压凹 + 陷雪高度 + 身上粘雪 + 触发抖雪
+      // 按天气调控小狗出场频率与暴风雪蛰伏逻辑：
+      // - 暴风雪期间：允许最后这一趟小狗顶着风雪缓慢走过一次，走完即进入蛰伏，直到晴天雪层融薄才重新出来玩
+      // - 晴天 / 小雪：雪地清爽欢快，小狗频繁出来玩耍
+      // - 中雪：出场节奏略放缓，身上更容易积雪并触发抖雪
+      if (directorState && Array.isArray(cast)) {
+        if (snowSys.postBlizzardDelay > 0 && !isBlizzard && !snowSys.blizzardHibernating) {
+          if (isClear || isLight) snowSys.postBlizzardDelay = Math.max(0, snowSys.postBlizzardDelay - dt);
+        }
+        if (cast.length > 0) {
+          snowSys._waitApplied = false;
+          if (isBlizzard) {
+            snowSys.blizzardWalkedOnce = true;
+            snowSys.blizzardHibernating = true;
+          }
+        } else if (snowSys.blizzardHibernating || snowSys.postBlizzardDelay > 0) {
+          // 暴风雪蛰伏中或晴朗融雪后缓冲期：暂缓出场
+          directorState.cooldown = Math.max(directorState.cooldown || 0, 0.85);
+        } else if (!snowSys._waitApplied) {
+          snowSys._waitApplied = true;
+          if (isClear) {
+            directorState.cooldown = 3.0 + Math.random() * 2.8;
+          } else if (isLight) {
+            directorState.cooldown = 3.8 + Math.random() * 3.0;
+          } else if (isModerate) {
+            directorState.cooldown = 7.2 + Math.random() * 4.2;
+          }
+        }
+      }
+
+      // 联动每只小狗：踩雪压凹 + 陷雪高度 + 暴风雪艰难慢行 + 身上粘雪 + 触发抖雪
       if (Array.isArray(cast)) {
-        const coatRate = snowSys.weather === 'heavy' ? 0.145 : (snowSys.weather === 'light' ? 0.062 : -0.015);
+        const coatRate = isBlizzard ? 0.24 : (isModerate ? 0.115 : (isLight ? 0.042 : -0.045));
         for (let i = 0; i < cast.length; i += 1) {
           const c = cast[i];
           if (!c || c.done) continue;
-          if (typeof c.snowCoat !== 'number') c.snowCoat = snowSys.weather === 'heavy' ? 0.28 : (snowSys.weather === 'light' ? 0.12 : 0);
+          if (typeof c.snowCoat !== 'number') c.snowCoat = isBlizzard ? 0.42 : (isModerate ? 0.22 : (isLight ? 0.08 : 0));
+
+          // 暴风雪中取消中途嬉戏停顿与群戏，顶着风雪艰难缓慢走过一次会话框
+          if (typeof c._baseSpeed !== 'number') c._baseSpeed = c.speed || 0.8;
+          if (isBlizzard) {
+            if (directorState && directorState.group) directorState.group = null;
+            c.didPause = true;
+            c.didBurst = true;
+            c.pauseX = -1e5;
+            c.burstX = -1e5;
+            if (c.state !== 'enter' && c.state !== 'run' && c.state !== 'exit' && c.state !== 'shake') {
+              c.state = 'run';
+              c.stateTimer = 0;
+            }
+            if (c.state === 'chase') c.state = 'run';
+            c._weatherSlowed = true;
+            c._weatherLevel = 'blizzard';
+            c.speed = Math.min(c._baseSpeed, 0.36);
+            c.curSpeed = Math.min(c.curSpeed || 0.36, 0.36);
+          } else if (isModerate) {
+            // 中雪深雪阻力：按档位切换重算一次（从暴雪切中雪时立即回升至中雪步速，且不覆写后续追逐/爆发加速）
+            if (c._weatherLevel !== 'moderate') {
+              c._weatherSlowed = true;
+              c._weatherLevel = 'moderate';
+              c.speed = Math.max(0.45, c._baseSpeed * 0.86);
+            }
+          } else if (c._weatherSlowed || c._weatherLevel) {
+            // 天气转晴/小雪后仅恢复一次基准步速，不干扰后续追逐/离场加速
+            c._weatherSlowed = false;
+            c._weatherLevel = '';
+            c.speed = c._baseSpeed;
+          }
 
           const faceDir = c.facing || c.dir || 1;
           const moving = c.state === 'enter' || c.state === 'run' || c.state === 'chase' || c.state === 'exit';
@@ -277,7 +427,7 @@
             const fIdx = Math.floor((norm / TWO_PI) * 4) % 4;
             if (c._lastStepFrame !== fIdx) {
               c._lastStepFrame = fIdx;
-              const isDash = (c.curSpeed || 0) >= 1.5 || c.state === 'chase';
+              const isDash = (c.curSpeed || 0) >= 1.05 || c.state === 'chase';
               const id = c.actor && c.actor.id;
               const wt = id === 'malamute' ? 1.22 : (id === 'samoyed' ? 0.85 : 1.0);
               const deepBonus = localH > 10.5 ? 1.18 : 1.0;
@@ -289,12 +439,12 @@
             }
           } else if (c.state === 'dig') {
             c._digAcc = (c._digAcc || 0) + dt;
-            if (c._digAcc >= 0.16) {
+            if (c._digAcc >= 0.20) {
               c._digAcc = 0;
               stampFootprint(c.x + faceDir * 5, 1.25, groundY, 3);
             }
           } else if (c.state === 'hop') {
-            const hs = Math.abs(Math.sin(c.phase * 1.35));
+            const hs = Math.abs(Math.sin(c.phase * 1.20));
             if (hs < 0.22 && !c._hopStamped) {
               c._hopStamped = true;
               stampFootprint(c.x, 1.8, groundY, 3);
@@ -309,7 +459,7 @@
             if (st >= 0.18 && st <= 0.85) {
               c.snowCoat = Math.max(0, c.snowCoat - dt * 2.1);
               c._shakeTick = (c._shakeTick || 0) + dt;
-              if (c._shakeTick >= 0.13) {
+              if (c._shakeTick >= 0.18) {
                 c._shakeTick = 0;
                 emitShakeBurst(c.x, groundY + (c.sinkY || 0), 6);
               }
@@ -321,7 +471,7 @@
               c.wantShake = false;
               c.curSpeed = 0;
               c.state = 'shake';
-              c.pauseDur = 1.25;
+              c.pauseDur = 1.42;
               c.stateTimer = 0;
               snowSys.pendingShakeAll = false;
             } else if (c.snowCoat >= 0.78 && moving && !c._shookOnce && c.x > w * 0.18 && c.x < w * 0.82) {
@@ -333,22 +483,48 @@
       }
     };
 
-    const drawSnowLayerBg = (ctx, w, h, groundY, dtSec, d, cast) => {
-      stepSnowWorld(w, h, groundY, dtSec, cast);
+    const drawSnowLayerBg = (ctx, w, h, groundY, dtSec, d, cast, directorState = null) => {
+      stepSnowWorld(w, h, groundY, dtSec, cast, directorState);
 
       // 1) 极柔和的顶边雪天氛围渐变（向上完全透明羽化，无任何硬框）
       if (snowSys.weather !== 'clear') {
-        const hazeA = snowSys.weather === 'heavy' ? (d ? 0.14 : 0.18) : (d ? 0.07 : 0.09);
-        const skyG = ctx.createLinearGradient(0, 0, 0, groundY);
-        skyG.addColorStop(0, 'rgba(186,230,253,0)');
-        skyG.addColorStop(0.55, d ? `rgba(147,197,253,${(hazeA * 0.45).toFixed(3)})` : `rgba(219,234,254,${(hazeA * 0.55).toFixed(3)})`);
-        skyG.addColorStop(1, d ? `rgba(147,197,253,${hazeA.toFixed(3)})` : `rgba(191,219,254,${hazeA.toFixed(3)})`);
-        ctx.fillStyle = skyG;
+        const skyKey = `${d ? 'd' : 'l'}|${snowSys.weather}|${groundY}`;
+        if (snowSys._skyKey !== skyKey || !snowSys._skyGrad) {
+          snowSys._skyKey = skyKey;
+          const hazeA = snowSys.weather === 'blizzard'
+            ? (d ? 0.22 : 0.26)
+            : (snowSys.weather === 'moderate' ? (d ? 0.12 : 0.15) : (d ? 0.05 : 0.07));
+          const skyG = ctx.createLinearGradient(0, 0, 0, groundY);
+          skyG.addColorStop(0, 'rgba(186,230,253,0)');
+          skyG.addColorStop(0.55, d ? `rgba(147,197,253,${(hazeA * 0.45).toFixed(3)})` : `rgba(219,234,254,${(hazeA * 0.55).toFixed(3)})`);
+          skyG.addColorStop(1, d ? `rgba(147,197,253,${hazeA.toFixed(3)})` : `rgba(191,219,254,${hazeA.toFixed(3)})`);
+          snowSys._skyGrad = skyG;
+        }
+        ctx.fillStyle = snowSys._skyGrad;
         ctx.fillRect(0, 0, w, groundY);
       }
 
+      // 1.5) 暴风雪 / 中雪斜向风雪丝带
+      if (snowSys.windStreaks.length > 0) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let i = 0; i < snowSys.windStreaks.length; i += 1) {
+          const s = snowSys.windStreaks[i];
+          const p = s.life / s.maxLife;
+          const a = Math.sin(p * Math.PI) * (s.blizzard ? (d ? 0.34 : 0.42) : (d ? 0.16 : 0.20));
+          if (a <= 0.01) continue;
+          ctx.strokeStyle = d ? `rgba(224,242,254,${a.toFixed(3)})` : `rgba(255,255,255,${a.toFixed(3)})`;
+          ctx.lineWidth = s.blizzard ? 1.5 : 1.05;
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(s.x + s.len, s.y - s.len * (s.blizzard ? 0.14 : 0.08));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // 2) 背景层局地小雪花
-      const activeFlakes = snowSys.weather === 'heavy' ? 34 : (snowSys.weather === 'light' ? 18 : 0);
+      const activeFlakes = snowSys.weather === 'blizzard' ? 58 : (snowSys.weather === 'moderate' ? 34 : (snowSys.weather === 'light' ? 16 : 0));
       if (activeFlakes > 0) {
         ctx.fillStyle = d ? 'rgba(240,249,255,0.82)' : 'rgba(255,255,255,0.92)';
         ctx.strokeStyle = d ? 'rgba(147,197,253,0.45)' : 'rgba(96,165,250,0.48)';
@@ -468,7 +644,7 @@
       }
 
       // 3) 前景层飘雪
-      const activeFlakes = snowSys.weather === 'heavy' ? 34 : (snowSys.weather === 'light' ? 18 : 0);
+      const activeFlakes = snowSys.weather === 'blizzard' ? 58 : (snowSys.weather === 'moderate' ? 34 : (snowSys.weather === 'light' ? 16 : 0));
       if (activeFlakes > 0) {
         ctx.fillStyle = d ? 'rgba(248,252,255,0.92)' : 'rgba(255,255,255,0.96)';
         ctx.strokeStyle = d ? 'rgba(147,197,253,0.55)' : 'rgba(96,165,250,0.52)';
@@ -576,7 +752,7 @@
       }
       const isStaticState = state === 'look' || state === 'idle' || state === 'sniff' || state === 'shake';
       const isMoving = state === 'enter' || state === 'run' || state === 'chase' || state === 'exit';
-      const isDash = isMoving && (curSpeed >= 1.55 || state === 'chase');
+      const isDash = isMoving && (curSpeed >= 0.82 || state === 'chase');
       const coat = actorInst && typeof actorInst.snowCoat === 'number' ? actorInst.snowCoat : 0;
 
       let frameIdx = 0;
@@ -584,7 +760,7 @@
       let subPhase = 0;
       const nFrames = seq.length;
       if (!isStaticState) {
-        const speedMul = state === 'dig' ? 2.15 : (isDash ? 1.18 : 1.0);
+        const speedMul = state === 'dig' ? 1.72 : (isDash ? 1.16 : 0.96);
         const norm = (((phase * speedMul) % TWO_PI) + TWO_PI) % TWO_PI;
         frameIdx = Math.floor((norm / TWO_PI) * nFrames) % nFrames;
         const gFloat = (norm / TWO_PI) * 4;
@@ -675,12 +851,12 @@
           ctx.restore();
         }
       } else if (state === 'shake') {
-        // 原地高频摇身子抖雪：先微蹲蓄力 -> 高频左右震颤甩飞雪团 -> 轻松收势
-        if (timer < 0.16) {
-          const p = timer / 0.16;
+        // 原地摇身子抖雪：先微蹲蓄力 -> 左右震颤甩飞雪团 -> 轻松收势
+        if (timer < 0.20) {
+          const p = timer / 0.20;
           ctx.scale(1 + 0.04 * p, 1 - 0.05 * p);
-        } else if (timer < 0.88) {
-          const vib = Math.sin(timer * 56);
+        } else if (timer < 1.02) {
+          const vib = Math.sin(timer * 44);
           ctx.translate(vib * 2.2, 0.5);
           ctx.rotate(vib * 0.048);
           ctx.scale(1 + Math.abs(vib) * 0.065, 0.955);
@@ -696,21 +872,21 @@
           }
           ctx.restore();
         } else {
-          const p = Math.min(1, (timer - 0.88) / 0.34);
+          const p = Math.min(1, (timer - 1.02) / 0.40);
           const settle = Math.sin(p * Math.PI);
           ctx.translate(0, -settle * 1.6);
           ctx.rotate(-settle * 0.045);
           ctx.scale(1 - settle * 0.035, 1 + settle * 0.05);
         }
       } else if (state === 'sniff') {
-        const breath = Math.sin(phase * 1.4) * 0.012;
+        const breath = Math.sin(phase * 1.25) * 0.012;
         ctx.scale(1 + breath * 0.5, 1 - breath);
-        ctx.rotate(0.11 + Math.sin(phase * 2.2) * 0.022);
+        ctx.rotate(0.11 + Math.sin(phase * 1.70) * 0.022);
         const sniffT = (phase * 0.9) % 1;
         drawSnowPuff(ctx, drawW * 0.46 + sniffT * 5, -2.2 - sniffT * 4.2, 1.5, 0.70 * (1 - sniffT), d);
         if (timer > 0.25) drawBubble(ctx, 2, -drawH - 7 + Math.sin(phase * 1.4) * 1.2, '?', d, dir);
       } else if (state === 'dig') {
-        const press = Math.abs(Math.sin(phase * 3.4));
+        const press = Math.abs(Math.sin(phase * 2.65));
         ctx.translate(0, press * 0.8);
         ctx.rotate(0.105 + press * 0.025);
         ctx.scale(1 + press * 0.02, 1 - press * 0.025);
@@ -722,7 +898,7 @@
         }
         if (timer > 0.15) drawBubble(ctx, -2, -drawH - 7, '!', d, dir, d ? '#FDE047' : '#EA580C');
       } else if (state === 'hop') {
-        const hopSin = Math.abs(Math.sin(phase * 1.35));
+        const hopSin = Math.abs(Math.sin(phase * 1.20));
         const stretch = (hopSin - 0.45) * 0.065;
         ctx.scale(1 - stretch, 1 + stretch);
         if (hopSin < 0.28) {
@@ -732,9 +908,9 @@
         const heartFloat = (timer * 0.9) % 1;
         drawHeart(ctx, 2, -drawH - 5 - heartFloat * 8, 0.95, Math.sin(heartFloat * Math.PI), d);
       } else if (state === 'look' || state === 'idle') {
-        const breath = Math.sin(phase * 1.1) * 0.014;
+        const breath = Math.sin(phase * 0.85) * 0.014;
         ctx.scale(1 - breath * 0.6, 1 + breath);
-        ctx.rotate(Math.sin(phase * 0.85) * 0.072);
+        ctx.rotate(Math.sin(phase * 0.65) * 0.065);
         const breathT = (phase * 0.42) % 1;
         if (breathT < 0.85) {
           const bt = breathT / 0.85;
@@ -759,13 +935,14 @@
     };
 
     // 暴露轻量只读遥测给预览页显示实时雪厚与天气
-    window.__ATK_SNOW_STATUS__ = () => ({
+    const snowStatusFn = () => ({
       weather: snowSys.weather,
+        weatherRemaining: Math.max(0, Math.round(snowSys.weatherDur - snowSys.weatherTimer)),
+        blizzardHibernating: snowSys.blizzardHibernating,
       depth: Number(snowSys.targetBase.toFixed(1)),
       elapsed: Math.round(snowSys.taskElapsed),
     });
-
-    return engine.mount(api, {
+    const dispose = engine.mount(api, {
       kind: 'winter',
       baseAmbientCount: 22,
       resetAmbient: (n, w, h, randomY) => {
@@ -784,11 +961,12 @@
         return n;
       },
       drawAmbient: (() => {
-        const cache = {};
-        const mkPuff = (sz, radius, variant, dark, lineW) => {
+        const cache = (snowSys._ambCache = {});
+        const mkPuff = (sz, radius, variant, dark, lineW, ss) => {
           const cv = document.createElement('canvas');
-          cv.width = sz; cv.height = sz;
+          cv.width = sz * ss; cv.height = sz * ss;
           const c = cv.getContext('2d'); if (!c) return cv;
+          c.scale(ss, ss);
           c.translate(sz / 2, sz / 2);
           const samples = 20;
           const a2 = variant === 0 ? 0.14 : (variant === 1 ? 0.18 : (variant === 2 ? 0.10 : 0.16));
@@ -815,8 +993,8 @@
             c.quadraticCurveTo(p0[0], p0[1], mx, my);
           }
           c.closePath();
-          c.fillStyle = dark ? 'rgba(250, 253, 255, 0.96)' : '#FFFFFF';
-          c.strokeStyle = dark ? 'rgba(176, 220, 255, 0.72)' : 'rgba(116, 178, 246, 0.78)';
+          c.fillStyle = dark ? 'rgba(240, 249, 255, 0.30)' : 'rgba(255, 255, 255, 0.40)';
+          c.strokeStyle = dark ? 'rgba(186, 230, 253, 0.92)' : 'rgba(96, 165, 250, 0.92)';
           c.lineWidth = lineW;
           c.lineJoin = 'round';
           c.lineCap = 'round';
@@ -824,21 +1002,22 @@
           c.stroke();
           return cv;
         };
-        const get = (dark) => {
-          const k = dark ? 'd' : 'l';
+        const get = (dark, ss) => {
+          const k = (dark ? 'd' : 'l') + ss;
           if (cache[k]) return cache[k];
           const tiers = [
             { sz: 20, r: 4.2, lw: 0.90 },
             { sz: 24, r: 5.6, lw: 1.05 },
             { sz: 28, r: 7.0, lw: 1.20 },
           ];
-          const table = tiers.map((t) => [0, 1, 2, 3].map((v) => mkPuff(t.sz, t.r, v, dark, t.lw)));
+          const table = tiers.map((t) => [0, 1, 2, 3].map((v) => mkPuff(t.sz, t.r, v, dark, t.lw, ss)));
           return (cache[k] = table);
         };
-        return (ctx, n, isDark) => {
-          const tier = get(isDark)[n.layer || 0];
+        return (ctx, n, isDark, _rrect, effScale) => {
+          const ss = (effScale || 1) > 4.0 ? 8 : 4;
+          const tier = get(isDark, ss)[n.layer || 0];
           const sp = tier[n.variant || 0];
-          const dw = sp.width * n.size, dh = sp.height * n.size;
+          const dw = (sp.width / ss) * n.size, dh = (sp.height / ss) * n.size;
           ctx.drawImage(sp, -dw / 2, -dh / 2, dw, dh);
         };
       })(),
@@ -853,8 +1032,8 @@
       },
       onRefreshOpts: (opts) => {
         if (!opts) return;
-        if (opts.weather === 'clear' || opts.weather === 'light' || opts.weather === 'heavy') {
-          snowSys.weather = opts.weather;
+        if (opts.weather === 'clear' || opts.weather === 'light' || opts.weather === 'moderate' || opts.weather === 'blizzard' || opts.weather === 'heavy') {
+          setSnowWeather(opts.weather);
           snowSys.weatherLocked = opts.lockWeather !== false;
         }
         if (typeof opts.setSnowDepth === 'number') {
@@ -873,11 +1052,21 @@
       onDisposeExtra: () => {
         releaseImgs();
         snowSys.depth = null;
+        snowSys.cols = 0;
+        snowSys.width = 0;
         snowSys.flakes = [];
         snowSys.bursts = [];
+        snowSys.windStreaks = [];
         snowSys._snowGrad = null;
+        snowSys._snowKey = '';
         snowSys._fgGrad = null;
-        delete window.__ATK_SNOW_STATUS__;
+        snowSys._fgKey = '';
+        snowSys._skyGrad = null;
+        snowSys._skyKey = '';
+        if (snowSys._ambCache) {
+          for (const k of Object.keys(snowSys._ambCache)) delete snowSys._ambCache[k];
+        }
+        if (window.__ATK_SNOW_STATUS__ === snowStatusFn) delete window.__ATK_SNOW_STATUS__;
       },
       sceneDirector: {
         height: 62,
@@ -886,14 +1075,30 @@
         soloWeight: 0.50,
         duoWeight: 0.32,
         spacing: 48,
-        speed: 0.96,
+        speed: 0.84,
         allowBidirectional: true,
         enableGroupEvents: true,
-        cooldownMin: 0.45,
-        cooldownMax: 1.25,
+        cooldownMin: 3.0,
+        cooldownMax: 5.8,
         stopActions: ['look', 'sniff', 'dig', 'hop', 'idle'],
-        drawStageBg: drawSnowLayerBg,
-        drawStageFg: drawSnowLayerFg,
+        drawStageBg: (ctx, w, h, groundY, dtSec, d, cast, directorState) => {
+          if ((!dtSec || dtSec <= 0) && snowSys.width > 0 && Math.abs(w - snowSys.width) >= 2) {
+            ctx.save(); ctx.scale(w / snowSys.width, 1);
+            drawSnowLayerBg(ctx, snowSys.width, h, groundY, 0, d, cast, directorState);
+            ctx.restore();
+            return;
+          }
+          drawSnowLayerBg(ctx, w, h, groundY, dtSec, d, cast, directorState);
+        },
+        drawStageFg: (ctx, w, h, groundY, dtSec, d) => {
+          if ((!dtSec || dtSec <= 0) && snowSys.width > 0 && Math.abs(w - snowSys.width) >= 2) {
+            ctx.save(); ctx.scale(w / snowSys.width, 1);
+            drawSnowLayerFg(ctx, snowSys.width, h, groundY, 0, d);
+            ctx.restore();
+            return;
+          }
+          drawSnowLayerFg(ctx, w, h, groundY, dtSec, d);
+        },
         drawGroupFx: (ctx, cast, g, groundY, d) => {
           const drawStar = (x, y, r, alpha, col) => {
             if (alpha <= 0.02) return;
@@ -993,7 +1198,7 @@
         actors: [
           {
             id: 'husky',
-            speed: 1.12,
+            speed: 0.94,
             bounce: 0,
             tilt: 0,
             actions: ['dig', 'hop', 'look', 'sniff'],
@@ -1001,7 +1206,7 @@
           },
           {
             id: 'malamute',
-            speed: 0.92,
+            speed: 0.80,
             bounce: 0,
             tilt: 0,
             actions: ['sniff', 'look', 'idle', 'hop'],
@@ -1009,7 +1214,7 @@
           },
           {
             id: 'samoyed',
-            speed: 1.02,
+            speed: 0.88,
             bounce: 0,
             tilt: 0,
             actions: ['hop', 'look', 'sniff', 'dig'],
@@ -1018,5 +1223,7 @@
         ],
       },
     });
+    if (dispose) window.__ATK_SNOW_STATUS__ = snowStatusFn;
+    return dispose;
   };
 })();

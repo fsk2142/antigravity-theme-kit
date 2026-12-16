@@ -292,6 +292,9 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        try { Promise.resolve(ctx.resume()).catch(() => {}); } catch {}
+      }
       const now = ctx.currentTime;
       const notes = [587.33, 880.0];
       notes.forEach((freq, i) => {
@@ -420,8 +423,19 @@
     };
   };
 
+  let activeMountDispose = null;
+  let captureSpecTarget = null;
+
   const mount = (api, spec) => {
+    if (captureSpecTarget) {
+      captureSpecTarget.spec = spec;
+      return () => {};
+    }
     if (!api || !api.IS_TOP_WINDOW || !document.body) return () => {};
+    if (typeof activeMountDispose === 'function') {
+      try { activeMountDispose(); } catch {}
+      activeMountDispose = null;
+    }
     let disposed = false;
     let rafId = 0;
     let pollTimer = 0;
@@ -434,6 +448,16 @@
     const isDirectorMode = Boolean(spec.sceneDirector && Array.isArray(spec.sceneDirector.actors) && spec.sceneDirector.actors.length > 0);
     const isParadeMode = !isDirectorMode && Array.isArray(spec.parade) && spec.parade.length > 0;
     const isCssAmbientMode = Boolean(spec.cssAmbient && typeof spec.cssAmbient.buildNodes === 'function');
+    const ambientCapable = isCssAmbientMode || (typeof spec.drawAmbient === 'function' && typeof spec.resetAmbient === 'function');
+    const dockCapable = Boolean(
+      spec && (
+        (spec.sceneDirector && typeof spec.sceneDirector === 'object') ||
+        (Array.isArray(spec.parade) && spec.parade.length > 0) ||
+        typeof spec.drawCustomDock === 'function' ||
+        typeof spec.drawEq === 'function' ||
+        typeof spec.resetEq === 'function'
+      )
+    );
     const EQ_H = isDirectorMode ? (spec.sceneDirector.height || spec.paradeHeight || 54) : (isParadeMode ? (spec.paradeHeight || 48) : (spec.eqHeight || 62));
     const GROUND_Y = (isDirectorMode || isParadeMode) ? (EQ_H - 5) : (EQ_H - 4);
     let consecutiveErrors = 0;
@@ -441,9 +465,14 @@
     const EQ_GRACE_MS = 900;
 
     let cachedWantAmbient = true;
-    let cachedEqOn = true;
-    let cachedDensity = 1.0;
+    let cachedEqOn = dockCapable;
+    let cachedWatchStream = true;
+    let cachedActorsOn = true;
+    let cachedWeatherOn = true;
+    let cachedDensity = 2.5;
+    let cachedScale = 2.5;
     let cachedSpeed = 1.0;
+    let cachedOpacity = 0.6;
     let cachedDark = false;
     let cachedBlocked = false;
     let cachedLowSpec = false;
@@ -492,7 +521,7 @@
         slot = Math.floor((norm / ANIM_PERIOD) * ANIM_SLOTS) % ANIM_SLOTS;
       }
       // 离屏超采样烘焙（非低配最低 1.5x、最高 2x），确保高光眼睛/渐变腮红/毛发细节在所有屏幕都像 Retina 矢量图般锐利
-      const bakeDpr = cachedLowSpec ? 1 : Math.min(1.5, Math.max(dpr, 1));
+      const bakeDpr = cachedLowSpec ? 1 : Math.min(2.0, Math.max(dpr, 1));
       const key = `${idx}|${dark ? 1 : 0}|${bakeDpr}|${slot}`;
       let cv = paradeSpriteCache.get(key);
       if (cv) return cv;
@@ -537,6 +566,8 @@
 
     // 多锚点池：Map<Element, { canvas, ctx, items, paradeX, paradePhase, geomW, active, graceUntil, alpha }>
     const eqPool = new Map();
+    const pulseMeta = new WeakMap();
+    const activePulseBtns = new Set();
     let streamingStartedAt = 0;
     let wasStreaming = false;
 
@@ -556,21 +587,24 @@
       }
       if (wsL !== wr.left) { wsL = wr.left; ambientCanvas.style.left = `${wr.left}px`; }
       if (wsT !== wr.top) { wsT = wr.top; ambientCanvas.style.top = `${wr.top}px`; }
-      const targetScale = cachedLowSpec ? 0.75 : 1.0;
+      const targetScale = cachedLowSpec ? 0.75 : Math.min(window.devicePixelRatio || 1, 2.0);
       if (wsW !== wr.width || wsH !== wr.height || lastAmbScale !== targetScale) {
         wsW = wr.width;
         wsH = wr.height;
         lastAmbScale = targetScale;
         ambientCanvas.style.width = `${wr.width}px`;
         ambientCanvas.style.height = `${wr.height}px`;
-        // 全屏飘落层锁定 1.0x / 低配 0.75x 内部光栅缓冲，降低 36% 显存与像素填充带宽
         const bw = Math.max(1, Math.round(wr.width * targetScale));
         const bh = Math.max(1, Math.round(wr.height * targetScale));
         if (ambientCanvas.width !== bw || ambientCanvas.height !== bh) {
           ambientCanvas.width = bw;
           ambientCanvas.height = bh;
         }
-        if (ambientCtx) ambientCtx.setTransform(targetScale, 0, 0, targetScale, 0, 0);
+        if (ambientCtx) {
+          ambientCtx.setTransform(targetScale, 0, 0, targetScale, 0, 0);
+          ambientCtx.imageSmoothingEnabled = true;
+          try { ambientCtx.imageSmoothingQuality = 'high'; } catch {}
+        }
         ambNeedFullClear = true;
       }
     };
@@ -615,7 +649,7 @@
       const baseCount = spec.baseAmbientCount || 15;
       const lowMul = cachedLowSpec ? 0.5 : 1;
       const holidayMul = cachedHolidayYield ? 0.38 : 1;
-      const wantCount = Math.min(48, Math.max(3, Math.round(baseCount * cachedDensity * lowMul * holidayMul)));
+      const wantCount = Math.min(160, Math.max(3, Math.round(baseCount * cachedDensity * lowMul * holidayMul)));
       const wantZ = cachedHolidayYield ? '18' : '42';
       if (!ambientCanvas || !ambientCanvas.isConnected) {
         ambientCanvas = api.markNode(document.createElement('canvas'));
@@ -627,14 +661,14 @@
         ambientCtx = ambientCanvas.getContext('2d', { alpha: true }) || ambientCanvas.getContext('2d');
         syncAmbientRect();
         ambRectTick = 0;
-        particles = Array.from({ length: wantCount }, () => spec.resetAmbient({}, wsW, wsH, true));
+        particles = Array.from({ length: wantCount }, () => spec.resetAmbient({}, Math.max(wsW, 480), Math.max(wsH, 320), true));
       } else {
         if (lastAmbZ !== wantZ) { lastAmbZ = wantZ; ambientCanvas.style.zIndex = wantZ; }
         ambRectTick = (ambRectTick + 1) % 4;
         if (forceRect || !wsVisible || ambRectTick === 0) syncAmbientRect();
         if (particles.length !== wantCount) {
           if (particles.length > wantCount) { particles.length = wantCount; ambNeedFullClear = true; }
-          while (particles.length < wantCount) particles.push(spec.resetAmbient({}, wsW, wsH, true));
+          while (particles.length < wantCount) particles.push(spec.resetAmbient({}, Math.max(wsW, 480), Math.max(wsH, 320), true));
         }
       }
     };
@@ -678,6 +712,7 @@
         }
         if (entry.ctx) {
           entry.ctx.imageSmoothingEnabled = true;
+          try { entry.ctx.imageSmoothingQuality = 'high'; } catch {}
           entry.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         }
         entry.needFullClear = true;
@@ -782,6 +817,7 @@
     };
 
     const drawParadeSquad = (ctx, entry, w, spd) => {
+      if (!cachedActorsOn) return;
       const actors = spec.parade;
       const spacing = spec.paradeSpacing || 34;
       const walkSpeed = (spec.paradeSpeed || 0.92) * spd;
@@ -1052,7 +1088,7 @@
       });
     };
 
-    const drawDirectorScene = (ctx, entry, w, spd) => {
+    const drawDirectorScene = (ctx, entry, w, spd, isPrimaryDock = true) => {
       if (!entry.director) {
         entry.director = { cast: [], cooldown: 0, lastSoloIdx: -1, group: null };
         spawnDirectorOuting(entry.director, w, pendingForceScene);
@@ -1063,13 +1099,29 @@
         entry.needFullClear = true;
       }
       const st = entry.director;
-      const dtSec = (spd / Math.max(0.2, cachedSpeed)) * (16.67 / 1000);
+      const dtSec = spd * (16.67 / 1000);
+      const stageDtSec = isPrimaryDock ? dtSec : 0;
       if (spec.sceneDirector.fullRedraw) entry.needFullClear = true;
+      if (!cachedActorsOn) {
+        if (st.cast.length > 0) entry.needFullClear = true;
+        st.cast = [];
+        st.group = null;
+      }
       if (typeof spec.sceneDirector.drawStageBg === 'function' && entry.alpha > 0.02) {
         ctx.save();
         ctx.globalAlpha = entry.alpha;
-        spec.sceneDirector.drawStageBg(ctx, w, EQ_H, GROUND_Y, dtSec, cachedDark, st.cast, st);
+        spec.sceneDirector.drawStageBg(ctx, w, EQ_H, GROUND_Y, stageDtSec, cachedDark, st.cast, st);
         ctx.restore();
+      }
+      if (!cachedActorsOn) {
+        if (typeof spec.sceneDirector.drawStageFg === 'function' && entry.alpha > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = entry.alpha;
+          spec.sceneDirector.drawStageFg(ctx, w, EQ_H, GROUND_Y, stageDtSec, cachedDark, st.cast, st);
+          ctx.restore();
+        }
+        ctx.globalAlpha = 1;
+        return;
       }
       if (st.cast.length === 0) {
         st.cooldown -= dtSec;
@@ -1077,7 +1129,7 @@
         if (typeof spec.sceneDirector.drawStageFg === 'function' && entry.alpha > 0.02) {
           ctx.save();
           ctx.globalAlpha = entry.alpha;
-          spec.sceneDirector.drawStageFg(ctx, w, EQ_H, GROUND_Y, dtSec, cachedDark, st.cast, st);
+          spec.sceneDirector.drawStageFg(ctx, w, EQ_H, GROUND_Y, stageDtSec, cachedDark, st.cast, st);
           ctx.restore();
         }
         return;
@@ -1308,7 +1360,7 @@
       if (typeof spec.sceneDirector.drawStageFg === 'function' && entry.alpha > 0.02) {
         ctx.save();
         ctx.globalAlpha = entry.alpha;
-        spec.sceneDirector.drawStageFg(ctx, w, EQ_H, GROUND_Y, dtSec, cachedDark, st.cast, st);
+        spec.sceneDirector.drawStageFg(ctx, w, EQ_H, GROUND_Y, stageDtSec, cachedDark, st.cast, st);
         ctx.restore();
       }
 
@@ -1358,11 +1410,12 @@
         const w = wsW;
         const h = wsH;
         const invW = w > 0 ? (1 / w) : 0;
-        const baseMul = ambientAlpha * (cachedDark ? 0.48 : 0.42) * (cachedHolidayYield ? 0.55 : 1);
+        const opacityScale = 0.20 + cachedOpacity * 0.80;
+        const baseMul = ambientAlpha * opacityScale * (cachedDark ? 0.94 : 0.88) * (cachedHolidayYield ? 0.55 : 1);
         const hasStep = typeof spec.stepAmbient === 'function';
         const sc = lastAmbScale;
         ambientCtx.setTransform(sc, 0, 0, sc, 0, 0);
-        if (ambNeedFullClear) {
+        if (ambNeedFullClear || particles.length > 56 || cachedScale > 2.0) {
           ambientCtx.clearRect(0, 0, w, h);
           ambNeedFullClear = false;
         } else {
@@ -1388,13 +1441,14 @@
           }
           const dSpd = spd * (0.76 + 0.24 * p._depth);
           if (hasStep) {
-            spec.stepAmbient(p, dSpd, tick);
+            spec.stepAmbient(p, dSpd, tick, w, h);
           } else {
             p.x += (p.vx + Math.sin(tick + p.phase) * 0.28) * dSpd;
             p.y += p.vy * dSpd;
             p.rot += (p.vrot || 0) * dSpd;
           }
-          if (p.y > h + 30 || p.x < -38 || p.x > w + 38) {
+          const boundPad = Math.max(72, Math.ceil(32 * cachedScale));
+          if (p.y > h + boundPad || p.x < -boundPad || p.x > w + boundPad) {
             spec.resetAmbient(p, w, h, false);
           }
           // 全屏飘落柔和系数 + 中央正文阅读区自动淡化 + 景深矩阵缩放（零 save/restore）
@@ -1404,7 +1458,7 @@
           const pAlpha = Math.min(1, (p.alpha || 0.36) * baseMul * readZoneMul * p._depthAlpha);
           if (pAlpha <= 0.015) { p._pr = 0; continue; }
           ambientCtx.globalAlpha = pAlpha;
-          const dsc = sc * p._depth;
+          const dsc = sc * p._depth * cachedScale;
           if (p.rot) {
             const c = Math.cos(p.rot) * dsc;
             const s = Math.sin(p.rot) * dsc;
@@ -1412,18 +1466,34 @@
           } else {
             ambientCtx.setTransform(dsc, 0, 0, dsc, p.x * sc, p.y * sc);
           }
-          spec.drawAmbient(ambientCtx, p, cachedDark, rrect);
+          spec.drawAmbient(ambientCtx, p, cachedDark, rrect, dsc);
           p._px = Math.floor(p.x);
           p._py = Math.floor(p.y);
-          p._pr = Math.ceil(((p.size > 4 ? p.size * 2.2 : (p.size || 1) * 32) * p._depth) + 8);
+          p._pr = Math.ceil(((p.size > 4 ? p.size * 2.2 : (p.size || 1) * 32) * p._depth * cachedScale) + 10);
         }
         ambientCtx.setTransform(sc, 0, 0, sc, 0, 0);
         ambientCtx.globalAlpha = 1;
       } else if (!cachedWantAmbient && ambientAlpha <= 0.008 && ambientCanvas) {
         destroyAmbientCanvas();
+      } else if (ambientAlpha <= 0.008 && !ambNeedFullClear && ambientCtx && ambientCanvas) {
+        ambientCtx.setTransform(lastAmbScale, 0, 0, lastAmbScale, 0, 0);
+        ambientCtx.clearRect(0, 0, wsW, wsH);
+        ambNeedFullClear = true;
       }
 
-      // 2. 多锚点顶边巡游 / 跃出层
+      // 2. 多锚点顶边巡游 / 跃出层（以最宽可见锚点为主舞台，避免窄子面板抢占主舞台坐标系）
+      let primaryDockEntry = null;
+      let primaryDockW = -1;
+      for (const [pAnchor, pEntry] of eqPool.entries()) {
+        if (!pAnchor.isConnected || !pEntry.ctx || pEntry.canvas.style.display === 'none') continue;
+        const pWant = cachedEqOn && (pEntry.active || now < pEntry.graceUntil);
+        if (!pWant && pEntry.alpha <= 0.008) continue;
+        const pw = pEntry.geomW || 0;
+        if (pw > primaryDockW) {
+          primaryDockW = pw;
+          primaryDockEntry = pEntry;
+        }
+      }
       for (const [anchor, entry] of eqPool.entries()) {
         if (!anchor.isConnected) {
           restoreTopArtFade(entry);
@@ -1431,6 +1501,7 @@
           entry.canvas.height = 0;
           entry.canvas.remove();
           eqPool.delete(anchor);
+          if (eqPool.size === 0 && !cachedEqOn && !cachedWantAmbient) syncPollTimer();
           continue;
         }
         const wantThis = cachedEqOn && (entry.active || now < entry.graceUntil);
@@ -1445,11 +1516,15 @@
           entry.canvas.height = 0;
           entry.canvas.remove();
           eqPool.delete(anchor);
+          if (eqPool.size === 0 && !cachedEqOn && !cachedWantAmbient) syncPollTimer();
           continue;
         }
         syncTopArtFade(anchor, entry);
+        entry._actorsOn = cachedActorsOn;
+        entry._weatherOn = cachedWeatherOn;
         if (entry.ctx && entry.canvas.style.display !== 'none' && entry.alpha > 0.008) {
           const w = entry.geomW;
+          const isPrimaryDock = primaryDockEntry ? (entry === primaryDockEntry) : true;
           if (isDirectorMode || isParadeMode) {
             if (entry.needFullClear) {
               entry.ctx.clearRect(0, 0, w, EQ_H);
@@ -1465,11 +1540,11 @@
               }
             }
             entry.dirtyBoxes.length = 0;
-            if (isDirectorMode) drawDirectorScene(entry.ctx, entry, w, spd);
-            else drawParadeSquad(entry.ctx, entry, w, spd);
+            if (isDirectorMode) drawDirectorScene(entry.ctx, entry, w, dt, isPrimaryDock);
+            else drawParadeSquad(entry.ctx, entry, w, dt);
           } else if (typeof spec.drawCustomDock === 'function') {
             entry.ctx.clearRect(0, 0, w, EQ_H);
-            spec.drawCustomDock(entry.ctx, entry, w, EQ_H, spd, cachedDark);
+            spec.drawCustomDock(entry.ctx, entry, w, EQ_H, isPrimaryDock ? dt : 0, cachedDark);
           }
         }
       }
@@ -1502,11 +1577,18 @@
         api.isOfficialHolidayActive()
       );
       // 节日避让表现为降密/降透/降层轻柔退让，不销毁飘落画布
-      cachedWantAmbient = api.getSetting('ambientFx') && !reduced && !pluginOpen && !hole;
-      cachedEqOn = api.getSetting('eqDock') && !reduced && !pluginOpen && !hole;
-      cachedDensity = typeof api.getAmbientDensity === 'function' ? api.getAmbientDensity() : 1.0;
+      cachedWantAmbient = ambientCapable && api.getSetting('ambientFx') && !reduced && !pluginOpen && !hole;
+      cachedEqOn = dockCapable && api.getSetting('eqDock') && !reduced && !pluginOpen && !hole;
+      cachedActorsOn = api.getSetting('stageActors') !== false;
+      cachedWeatherOn = api.getSetting('stageWeather') !== false;
+      cachedDensity = typeof api.getAmbientDensity === 'function' ? api.getAmbientDensity() : 2.5;
+      const nextScale = typeof api.getAmbientScale === 'function' ? api.getAmbientScale() : 2.5;
+      if (Math.abs(nextScale - cachedScale) > 0.01) ambNeedFullClear = true;
+      cachedScale = nextScale;
       cachedSpeed = typeof api.getAmbientSpeed === 'function' ? api.getAmbientSpeed() : 1.0;
-      cachedDark = document.documentElement?.getAttribute('data-atk-mode') === 'dark';
+      cachedOpacity = typeof api.getAmbientOpacity === 'function' ? api.getAmbientOpacity() : 0.6;
+      const _atkModeAttr = document.documentElement?.getAttribute('data-atk-mode');
+      cachedDark = _atkModeAttr ? (_atkModeAttr === 'dark') : (typeof api.getMode === 'function' ? api.getMode() === 'dark' : false);
 
       if (cachedWantAmbient) {
         ensureAmbientCanvas();
@@ -1514,10 +1596,13 @@
         destroyAmbientCanvas();
       }
 
-      const workingList = cachedEqOn ? findWorkingComposers() : [];
-      const workingSet = new Set(workingList);
-      for (const anchor of workingList) {
-        ensureEqEntry(anchor, now);
+      cachedWatchStream = cachedEqOn || Boolean(api.getSetting('completionSound')) || (Boolean(api.getSetting('playStopBtn')) && Boolean(api.getSetting('playBtnPulse')) && !cachedLowSpec);
+      const workingList = cachedWatchStream ? findWorkingComposers() : [];
+      const workingSet = new Set(cachedEqOn ? workingList : []);
+      if (cachedEqOn) {
+        for (const anchor of workingList) {
+          ensureEqEntry(anchor, now);
+        }
       }
       for (const [anchor, entry] of eqPool.entries()) {
         if (!workingSet.has(anchor)) {
@@ -1540,8 +1625,44 @@
         wasStreaming = true;
         if (document.documentElement) document.documentElement.setAttribute('data-atk-streaming', '1');
       } else {
-        if (wasStreaming && api.getSetting('completionSound') && (now - streamingStartedAt) >= 2000) {
-          playCompletionChime();
+        if (wasStreaming) {
+          if (api.getSetting('completionSound') && (now - streamingStartedAt) >= 2000) {
+            playCompletionChime();
+          }
+          if (api.getSetting('playStopBtn') && api.getSetting('playBtnPulse') && !cachedLowSpec) {
+            try {
+              const sendBtns = document.querySelectorAll('button[data-testid="send-button"], .agy-send-button, .surface-composer button[data-testid*="send" i]:not([data-atk-owned="1"])');
+              for (let bi = 0; bi < sendBtns.length; bi += 1) {
+                const sb = sendBtns[bi];
+                if (!sb || sb.tagName !== 'BUTTON') continue;
+                const prev = pulseMeta.get(sb);
+                const gen = (prev ? prev.gen : 0) + 1;
+                if (prev) {
+                  if (prev.timer) clearTimeout(prev.timer);
+                  if (prev.onAnimEnd) sb.removeEventListener('animationend', prev.onAnimEnd);
+                }
+                sb.classList.remove('atk-settle-pulse');
+                void sb.offsetWidth;
+                sb.classList.add('atk-settle-pulse');
+                const cleanupPulse = () => {
+                  const cur = pulseMeta.get(sb);
+                  if (!cur || cur.gen !== gen) return;
+                  sb.classList.remove('atk-settle-pulse');
+                  if (cur.timer) { clearTimeout(cur.timer); cur.timer = 0; }
+                  if (cur.onAnimEnd) sb.removeEventListener('animationend', cur.onAnimEnd);
+                  activePulseBtns.delete(sb);
+                };
+                const onAnimEnd = (ev) => {
+                  if (ev && ev.animationName && ev.animationName !== 'atk-settle-ring') return;
+                  cleanupPulse();
+                };
+                sb.addEventListener('animationend', onAnimEnd);
+                const timer = setTimeout(cleanupPulse, 420);
+                pulseMeta.set(sb, { gen, timer, onAnimEnd });
+                activePulseBtns.add(sb);
+              }
+            } catch {}
+          }
         }
         wasStreaming = false;
         if (document.documentElement) document.documentElement.removeAttribute('data-atk-streaming');
@@ -1556,6 +1677,17 @@
         rafId = 0;
       }
       ensureLoopRunning();
+      syncPollTimer();
+    };
+
+    const syncPollTimer = () => {
+      const needPoll = !disposed && !document.hidden && (((cachedWantAmbient || cachedEqOn || cachedWatchStream) && wsVisible) || eqPool.size > 0 || ambientAlpha > 0.01);
+      if (needPoll && !pollTimer) {
+        pollTimer = setInterval(sync, 2500);
+      } else if (!needPoll && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = 0;
+      }
     };
 
     const onVisibility = () => {
@@ -1564,6 +1696,7 @@
       windowFocused = !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
       if (document.hidden) {
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        syncPollTimer();
       } else {
         if (ambientCanvas) syncAmbientRect();
         sync();
@@ -1581,6 +1714,7 @@
         if (disposed || document.hidden) return;
         if (ambientCanvas) syncAmbientRect();
         for (const [anchor, entry] of eqPool.entries()) positionEqEntry(anchor, entry);
+        if (!wsVisible && (cachedWantAmbient || cachedEqOn || cachedWatchStream)) sync();
       }, 120);
     };
     window.addEventListener('resize', onResize, { passive: true });
@@ -1591,6 +1725,11 @@
     const refreshFn = (opts) => {
       if (disposed) return;
       if (opts && opts.forceScene) { pendingForceScene = opts.forceScene; }
+      if (opts && opts.workspaceVisibleChanged) {
+        if (ambientCanvas) syncAmbientRect();
+        else if (isCssAmbientMode) ensureCssAmbientLayer();
+        else wsVisible = Boolean(getMainWorkspaceRect());
+      }
       if (opts && typeof spec.onRefreshOpts === 'function') { try { spec.onRefreshOpts(opts); } catch {} }
       if (opts && opts.conversationChanged) {
         clearEqPool();
@@ -1605,7 +1744,9 @@
           if (!disposed) {
             if (ambientCanvas) {
               syncAmbientRect();
-              particles = particles.map(() => spec.resetAmbient({}, wsW, wsH, true));
+              if (wsW > 0 && wsH > 0) {
+                particles = particles.map(() => spec.resetAmbient({}, wsW, wsH, true));
+              }
             }
             sync();
           }
@@ -1620,10 +1761,11 @@
     window.__ATK_EXTRAS_REFRESH__ = refreshFn;
 
     sync();
-    pollTimer = setInterval(sync, 2500);
 
-    return () => {
+    const disposeFn = () => {
+      if (disposed) return;
       disposed = true;
+      if (activeMountDispose === disposeFn) activeMountDispose = null;
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; }
       if (switchResumeTimer) { clearTimeout(switchResumeTimer); switchResumeTimer = 0; }
@@ -1632,6 +1774,16 @@
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
+      for (const sb of activePulseBtns) {
+        const cur = pulseMeta.get(sb);
+        if (cur) {
+          if (cur.timer) clearTimeout(cur.timer);
+          if (cur.onAnimEnd) sb.removeEventListener('animationend', cur.onAnimEnd);
+          pulseMeta.delete(sb);
+        }
+        try { sb.classList.remove('atk-settle-pulse'); } catch {}
+      }
+      activePulseBtns.clear();
       destroyAmbientCanvas();
       clearEqPool();
       for (const oldCv of paradeSpriteCache.values()) { oldCv.width = 0; oldCv.height = 0; }
@@ -1641,7 +1793,294 @@
       }
       if (window.__ATK_EXTRAS_REFRESH__ === refreshFn) delete window.__ATK_EXTRAS_REFRESH__;
     };
+    activeMountDispose = disposeFn;
+    return disposeFn;
   };
 
-  window.__ATK_AMBIENT_ENGINE__ = { mount, rrect, createAtlas };
+  const mountPair = (api, ambientFactory, stageFactory) => {
+    if (!api || !api.IS_TOP_WINDOW || !document.body) return null;
+    if (!ambientFactory && !stageFactory) {
+      if (typeof activeMountDispose === 'function') {
+        try { activeMountDispose(); } catch {}
+        activeMountDispose = null;
+      }
+      return null;
+    }
+    if (ambientFactory && ambientFactory === stageFactory) {
+      return ambientFactory(api);
+    }
+    const captureOne = (factory) => {
+      if (typeof factory !== 'function') return null;
+      const box = { spec: null };
+      const prev = captureSpecTarget;
+      captureSpecTarget = box;
+      try {
+        factory(api);
+      } catch {
+      } finally {
+        captureSpecTarget = prev;
+      }
+      return box.spec;
+    };
+    const ambSpec = captureOne(ambientFactory);
+    const stgSpec = captureOne(stageFactory);
+    if (!ambSpec && !stgSpec) {
+      if (typeof activeMountDispose === 'function') {
+        try { activeMountDispose(); } catch {}
+        activeMountDispose = null;
+      }
+      return null;
+    }
+    const combined = {};
+    if (ambSpec) {
+      combined.kind = ambSpec.kind || 'mixed';
+      if (ambSpec.baseAmbientCount !== undefined) combined.baseAmbientCount = ambSpec.baseAmbientCount;
+      if (typeof ambSpec.resetAmbient === 'function') combined.resetAmbient = ambSpec.resetAmbient;
+      if (typeof ambSpec.stepAmbient === 'function') combined.stepAmbient = ambSpec.stepAmbient;
+      if (typeof ambSpec.drawAmbient === 'function') combined.drawAmbient = ambSpec.drawAmbient;
+      if (ambSpec.cssAmbient) combined.cssAmbient = ambSpec.cssAmbient;
+    }
+    if (stgSpec) {
+      if (!combined.kind) combined.kind = stgSpec.kind || 'mixed';
+      const stageKeys = [
+        'sceneDirector', 'parade', 'paradeHeight', 'paradeSlots', 'paradePeriod',
+        'paradeSpacing', 'paradeSpeed', 'drawFootprint', 'footprintGap',
+        'eqHeight', 'baseEqCount', 'resetEq', 'drawEq', 'drawCustomDock'
+      ];
+      for (let i = 0; i < stageKeys.length; i += 1) {
+        const k = stageKeys[i];
+        if (stgSpec[k] !== undefined) combined[k] = stgSpec[k];
+      }
+    }
+    const hookSpecs = [];
+    if (ambSpec) hookSpecs.push(ambSpec);
+    if (stgSpec && stgSpec !== ambSpec) hookSpecs.push(stgSpec);
+    combined.onSyncExtra = (a) => {
+      for (let i = 0; i < hookSpecs.length; i += 1) {
+        if (typeof hookSpecs[i].onSyncExtra === 'function') { try { hookSpecs[i].onSyncExtra(a); } catch {} }
+      }
+    };
+    combined.onRefreshOpts = (o) => {
+      for (let i = 0; i < hookSpecs.length; i += 1) {
+        if (typeof hookSpecs[i].onRefreshOpts === 'function') { try { hookSpecs[i].onRefreshOpts(o); } catch {} }
+      }
+    };
+    combined.onDisposeExtra = () => {
+      for (let i = 0; i < hookSpecs.length; i += 1) {
+        if (typeof hookSpecs[i].onDisposeExtra === 'function') { try { hookSpecs[i].onDisposeExtra(); } catch {} }
+      }
+    };
+    return mount(api, combined);
+  };
+
+  /**
+   * 原生反重力主题专属动效：
+   * 三层景深失重反重力粒子（远景失重引力微光 + 中景四芒星辉 + 近景微型反重力星环体）逆重力缓缓浮升，
+   * 全部预渲染至离屏 Sprite 缓存，零逐帧渐变分配，不创建顶边舞台角色与空 EQ canvas。
+   */
+  const createNativeAntigravityExtras = (api) => {
+    return mount(api, {
+      kind: 'native',
+      baseAmbientCount: 28,
+      resetAmbient: (n, w, h, randomY) => {
+        const safeW = (w && w > 0) ? w : 1200;
+        const safeH = (h && h > 0) ? h : 900;
+        const rnd = Math.random();
+        const layer = rnd < 0.42 ? 0 : (rnd < 0.78 ? 1 : 2);
+        n._w = safeW;
+        n._h = safeH;
+        n.layer = layer;
+        n.x = 18 + Math.random() * Math.max(60, safeW - 36);
+        n.y = randomY ? Math.random() * safeH : (safeH + 18 + Math.random() * 52);
+        n.vx = (Math.random() - 0.5) * 0.16;
+        n.vy = -(0.32 + layer * 0.22 + Math.random() * 0.20);
+        n.phase = Math.random() * Math.PI * 2;
+        n.swayFreq = 0.55 + Math.random() * 0.55;
+        n.rot = layer === 2 ? ((Math.random() - 0.5) * 0.45) : (layer === 1 ? Math.random() * Math.PI : 0);
+        n.vrot = layer === 1 ? ((Math.random() < 0.5 ? -1 : 1) * (0.008 + Math.random() * 0.010)) : (layer === 2 ? ((Math.random() - 0.5) * 0.004) : 0);
+        n.r = layer === 0 ? (2.6 + Math.random() * 1.4) : layer === 1 ? (5.2 + Math.random() * 2.6) : (8.5 + Math.random() * 3.2);
+        n.size = n.r / 8;
+        n.alpha = layer === 0 ? 0.40 : layer === 1 ? 0.58 : 0.72;
+        return n;
+      },
+      stepAmbient: (p, dSpd, tick, w, h) => {
+        const curW = (w && w > 0) ? w : (p._w || 1200);
+        const curH = (h && h > 0) ? h : (p._h || 900);
+        if (p._h && p._h > 0 && Math.abs(curH - p._h) > 2) {
+          p.y = Math.max(-32, Math.min(curH + 44, (p.y / p._h) * curH));
+          p._h = curH;
+        } else if (!p._h) {
+          p._h = curH;
+        }
+        if (p._w && p._w > 0 && Math.abs(curW - p._w) > 2) {
+          p.x = Math.max(12, Math.min(curW - 12, (p.x / p._w) * curW));
+          p._w = curW;
+        } else if (!p._w) {
+          p._w = curW;
+        }
+        p.x += (p.vx + Math.sin(tick * (p.swayFreq || 0.8) + p.phase) * 0.28) * dSpd;
+        p.y += p.vy * dSpd;
+        if (p.vrot) p.rot = (p.rot || 0) + p.vrot * dSpd;
+        if (p.y < -36) {
+          p.y = curH + 18 + Math.random() * 52;
+          p.x = 18 + Math.random() * Math.max(60, curW - 36);
+        }
+      },
+      drawAmbient: (() => {
+        const spriteCache = new Map();
+        const getZeroGSprite = (dark, layer) => {
+          const kind = layer === 2 ? 2 : (layer === 1 ? 1 : 0);
+          const key = (dark ? 'd' : 'l') + '_' + kind;
+          const hit = spriteCache.get(key);
+          if (hit) return hit;
+          const size = kind === 2 ? 64 : (kind === 1 ? 48 : 36);
+          const off = document.createElement('canvas');
+          off.width = size;
+          off.height = size;
+          const octx = off.getContext('2d');
+          if (!octx) return null;
+          const cx = size / 2;
+          const cy = size / 2;
+
+          if (kind === 0) {
+            // 远景：失重引力子微光点 + 极轻逆重力上升尾迹
+            const tail = octx.createLinearGradient(cx, cy - 2, cx, cy + 13);
+            tail.addColorStop(0, dark ? 'rgba(147, 197, 253, 0.55)' : 'rgba(59, 130, 246, 0.42)');
+            tail.addColorStop(1, 'rgba(59, 130, 246, 0)');
+            octx.strokeStyle = tail;
+            octx.lineWidth = 2.0;
+            octx.lineCap = 'round';
+            octx.beginPath();
+            octx.moveTo(cx, cy);
+            octx.lineTo(cx, cy + 12);
+            octx.stroke();
+
+            const halo = octx.createRadialGradient(cx, cy, 0.5, cx, cy, 8);
+            if (dark) {
+              halo.addColorStop(0, 'rgba(224, 242, 254, 0.95)');
+              halo.addColorStop(0.45, 'rgba(96, 165, 250, 0.48)');
+              halo.addColorStop(1, 'rgba(59, 130, 246, 0)');
+            } else {
+              halo.addColorStop(0, 'rgba(37, 99, 235, 0.85)');
+              halo.addColorStop(0.45, 'rgba(56, 189, 248, 0.36)');
+              halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
+            }
+            octx.fillStyle = halo;
+            octx.beginPath();
+            octx.arc(cx, cy, 8, 0, Math.PI * 2);
+            octx.fill();
+          } else if (kind === 1) {
+            // 中景：失重四芒星辉（Antigravity 4-Point Starlight Spark）
+            const halo = octx.createRadialGradient(cx, cy, 1, cx, cy, 18);
+            halo.addColorStop(0, dark ? 'rgba(125, 211, 252, 0.42)' : 'rgba(59, 130, 246, 0.24)');
+            halo.addColorStop(1, 'rgba(59, 130, 246, 0)');
+            octx.fillStyle = halo;
+            octx.beginPath();
+            octx.arc(cx, cy, 18, 0, Math.PI * 2);
+            octx.fill();
+
+            const R = 15;
+            const inner = 3.2;
+            octx.beginPath();
+            octx.moveTo(cx, cy - R);
+            octx.quadraticCurveTo(cx + inner * 0.7, cy - inner * 0.7, cx + R, cy);
+            octx.quadraticCurveTo(cx + inner * 0.7, cy + inner * 0.7, cx, cy + R);
+            octx.quadraticCurveTo(cx - inner * 0.7, cy + inner * 0.7, cx - R, cy);
+            octx.quadraticCurveTo(cx - inner * 0.7, cy - inner * 0.7, cx, cy - R);
+            octx.closePath();
+            const sg = octx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+            if (dark) {
+              sg.addColorStop(0, '#E0F2FE');
+              sg.addColorStop(0.5, '#7DD3FC');
+              sg.addColorStop(1, '#818CF8');
+            } else {
+              sg.addColorStop(0, '#38BDF8');
+              sg.addColorStop(0.5, '#2563EB');
+              sg.addColorStop(1, '#6366F1');
+            }
+            octx.fillStyle = sg;
+            octx.fill();
+            octx.beginPath();
+            octx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+            octx.fillStyle = dark ? '#FFFFFF' : 'rgba(255, 255, 255, 0.92)';
+            octx.fill();
+          } else {
+            // 近景：微型反重力星环体（呼应原生反重力星环徽标）
+            const coreR = 9.5;
+            const ringRx = 23;
+            const ringRy = 8.2;
+            const tilt = -0.38;
+
+            // 1) 后半段星环轨道
+            octx.save();
+            octx.translate(cx, cy);
+            octx.rotate(tilt);
+            const ringGrad = octx.createLinearGradient(-ringRx, 0, ringRx, 0);
+            if (dark) {
+              ringGrad.addColorStop(0, '#38BDF8');
+              ringGrad.addColorStop(0.5, '#A5B4FC');
+              ringGrad.addColorStop(1, '#60A5FA');
+            } else {
+              ringGrad.addColorStop(0, '#0284C7');
+              ringGrad.addColorStop(0.5, '#6366F1');
+              ringGrad.addColorStop(1, '#2563EB');
+            }
+            octx.strokeStyle = ringGrad;
+            octx.lineWidth = 2.6;
+            octx.beginPath();
+            octx.ellipse(0, 0, ringRx, ringRy, 0, Math.PI, Math.PI * 2);
+            octx.stroke();
+            octx.restore();
+
+            // 2) 星核微光球
+            const cg = octx.createRadialGradient(cx - 3, cy - 3, 1.2, cx, cy, coreR);
+            if (dark) {
+              cg.addColorStop(0, '#BAE6FD');
+              cg.addColorStop(0.55, '#3B82F6');
+              cg.addColorStop(1, '#1E3A8A');
+            } else {
+              cg.addColorStop(0, '#93C5FD');
+              cg.addColorStop(0.55, '#2563EB');
+              cg.addColorStop(1, '#1D4ED8');
+            }
+            octx.fillStyle = cg;
+            octx.beginPath();
+            octx.arc(cx, cy, coreR, 0, Math.PI * 2);
+            octx.fill();
+
+            // 3) 前半段高亮星环 + 微型伴星点
+            octx.save();
+            octx.translate(cx, cy);
+            octx.rotate(tilt);
+            octx.strokeStyle = ringGrad;
+            octx.lineWidth = 2.8;
+            octx.lineCap = 'round';
+            octx.beginPath();
+            octx.ellipse(0, 0, ringRx, ringRy, 0, 0, Math.PI);
+            octx.stroke();
+            octx.fillStyle = dark ? '#7DD3FC' : '#0EA5E9';
+            octx.beginPath();
+            octx.arc(ringRx * 0.82, -ringRy * 0.56, 2.5, 0, Math.PI * 2);
+            octx.fill();
+            octx.restore();
+          }
+
+          const entry = { canvas: off, scale: kind === 2 ? 2.6 : (kind === 1 ? 2.4 : 2.8) };
+          spriteCache.set(key, entry);
+          return entry;
+        };
+        return (ctx, p, dark) => {
+          const r = p.r || 4;
+          const spr = getZeroGSprite(dark, p.layer);
+          if (spr && spr.canvas) {
+            const drawSize = r * spr.scale;
+            ctx.drawImage(spr.canvas, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+          }
+        };
+      })(),
+      stage: null
+    });
+  };
+
+  window.__ATK_AMBIENT_ENGINE__ = { mount, mountPair, createNativeAntigravityExtras, rrect, createAtlas };
 })();

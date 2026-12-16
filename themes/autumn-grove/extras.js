@@ -262,6 +262,22 @@
       gustPower: 0,
       gustDir: -1,
       gustFocusX: 0.5,
+      weather: 'breeze',  // 'sunny'(35%) | 'breeze'(35%) | 'windy'(20%) | 'gale'(10%)
+      weatherTimer: 0,
+      weatherDur: 26,
+      weatherLocked: false,
+      windyRibbonAcc: 0,
+      _windyWaitApplied: false,
+      galeActive: false,
+      galeTimer: 0,
+      galeDur: 15,
+      galeDir: -1,
+      galeScouted: false,
+      postGaleDelay: 0,
+      galeRibbonAcc: 0,
+      galeSweepAcc: 0,
+      fullAccumSec: 0,
+      nextGaleWait: 95,
       windRibbons: [],
       falling: [],
       bedLeaves: [],
@@ -296,8 +312,9 @@
     const seedBedLeaves = (w) => {
       leafSys.bedLeaves = [];
       leafSys.fgLeaves = [];
-      const step = Math.max(5.5, Math.min(7.5, w / 120));
-      for (let x = 16; x < w - 16; x += step) {
+      const maxPairs = Math.max(12, Math.floor(MAX_BED_LEAVES * 0.48));
+      const step = Math.max(5.5, (w - 32) / maxPairs);
+      for (let x = 16; x < w - 16 && leafSys.bedLeaves.length + 2 <= MAX_BED_LEAVES; x += step) {
         leafSys.bedLeaves.push({
           x: x + (Math.random() - 0.5) * 5,
           layer: 0,
@@ -322,7 +339,7 @@
         });
       }
       const fgStep = Math.max(13, Math.min(18, w / 46));
-      for (let x = 22; x < w - 22; x += fgStep) {
+      for (let x = 22; x < w - 22 && leafSys.fgLeaves.length < 64; x += fgStep) {
         leafSys.fgLeaves.push({
           x: x + (Math.random() - 0.5) * 10,
           hFrac: 0.15 + Math.random() * 0.28,
@@ -369,20 +386,20 @@
       return leafSys.baseDepth[i] * (1 - t) + leafSys.baseDepth[i + 1] * t;
     };
 
-    const depositLeafAt = (x, spriteIdx, amount = 0.42) => {
+    const depositLeafAt = (x, spriteIdx, amount = 0.72) => {
       if (!leafSys.baseDepth || !leafSys.depth) return;
       const w = leafSys.width;
       const ci = Math.round(x / LEAF_STEP);
-      const rad = 4;
+      const rad = 6;
       for (let di = -rad; di <= rad; di += 1) {
         const idx = ci + di;
         if (idx <= 1 || idx >= leafSys.cols - 2) continue;
         const tap = edgeTaper(idx * LEAF_STEP, w);
-        const wgt = Math.exp(-(di * di) / 5.2);
+        const wgt = Math.exp(-(di * di) / 11.5);
         const add = amount * wgt * tap;
         const cap = leafSys.maxDepth * tap;
         leafSys.baseDepth[idx] = Math.min(cap, leafSys.baseDepth[idx] + add);
-        leafSys.depth[idx] = Math.min(cap, leafSys.depth[idx] + add * 0.92);
+        leafSys.depth[idx] = Math.min(cap, leafSys.depth[idx] + add * 0.94);
       }
       if (leafSys.bedLeaves.length >= MAX_BED_LEAVES) {
         const replaceIdx = Math.floor(leafSys.bedLeaves.length * 0.55) + Math.floor(Math.random() * Math.floor(leafSys.bedLeaves.length * 0.4));
@@ -402,7 +419,7 @@
     };
 
     const spawnFallingLeaf = (w, focusNorm = null, fromGust = false) => {
-      if (leafSys.falling.length >= 42) return;
+      if (leafSys.falling.length >= 56) return;
       let startX;
       if (typeof focusNorm === 'number') {
         const spread = w * (0.14 + Math.random() * 0.10);
@@ -424,7 +441,7 @@
         sprite: Math.floor(Math.random() * 6),
         phase: Math.random() * TWO_PI,
         fg: Math.random() < 0.42,
-        depositAmt: fromGust ? (0.42 + Math.random() * 0.22) : (0.28 + Math.random() * 0.16),
+        depositAmt: fromGust ? (0.85 + Math.random() * 0.42) : (0.64 + Math.random() * 0.34),
       });
     };
 
@@ -444,14 +461,87 @@
           phase: Math.random() * TWO_PI,
         });
       }
-      const count = 9 + Math.floor(Math.random() * 6);
+      const wScale = Math.max(1, Math.min(2.1, w / 440));
+      const count = Math.round((9 + Math.floor(Math.random() * 6)) * wScale);
       for (let k = 0; k < count; k += 1) {
         spawnFallingLeaf(w, leafSys.gustFocusX, true);
       }
     };
 
+    const startAutumnGale = (w) => {
+      leafSys.weather = 'gale';
+      leafSys.weatherTimer = 0;
+      leafSys.galeActive = true;
+      leafSys.galeTimer = 0;
+      leafSys.galeDur = 14 + Math.random() * 4;
+      leafSys.weatherDur = leafSys.galeDur;
+      leafSys.galeDir = Math.random() < 0.72 ? -1 : 1;
+      leafSys.gustDir = leafSys.galeDir;
+      leafSys.gustPower = 1.35;
+      leafSys.galeScouted = false;
+      leafSys.galeRibbonAcc = 0;
+      leafSys.galeSweepAcc = 0;
+      leafSys.fullAccumSec = 0;
+      leafSys._windyWaitApplied = false;
+      for (let k = 0; k < 4; k += 1) {
+        leafSys.windRibbons.push({
+          x: leafSys.galeDir < 0 ? (w + 20 + k * 65) : (-20 - k * 65),
+          y: 8 + Math.random() * 34,
+          len: 68 + Math.random() * 58,
+          vx: leafSys.galeDir * (250 + Math.random() * 95),
+          dir: leafSys.galeDir,
+          gale: true,
+          life: 1.35,
+          maxLife: 1.35,
+          amp: 3.6 + Math.random() * 3.0,
+          phase: Math.random() * TWO_PI,
+        });
+      }
+    };
+
+    const setAutumnWeather = (nextW, w) => {
+      if (nextW === 'gale') {
+        startAutumnGale(w);
+        return;
+      }
+      leafSys.galeActive = false;
+      leafSys.galeTimer = 0;
+      leafSys.galeScouted = false;
+      leafSys.weather = nextW;
+      leafSys.weatherTimer = 0;
+      leafSys._windyWaitApplied = false;
+      if (nextW === 'sunny') {
+        leafSys.weatherDur = 24 + Math.random() * 18;
+      } else if (nextW === 'breeze') {
+        leafSys.weatherDur = 24 + Math.random() * 18;
+        leafSys.nextGustIn = 8 + Math.random() * 6;
+      } else {
+        // 'windy' 大风落叶
+        leafSys.weatherDur = 18 + Math.random() * 14;
+        leafSys.gustDir = Math.random() < 0.72 ? -1 : 1;
+        leafSys.gustPower = Math.max(leafSys.gustPower, 0.78);
+        leafSys.nextGustIn = 3.2 + Math.random() * 2.5;
+        if (w > 0) triggerAutumnGust(w);
+      }
+    };
+
+    // 严格按配比随机抽取下一段天气：晴天 35% / 微风落叶 35% / 大风落叶 20% / 超大风 10%
+    const rollNextWeather = (excludeGale = false) => {
+      const r = Math.random();
+      if (excludeGale) {
+        const s = r * 0.90;
+        if (s < 0.35) return 'sunny';
+        if (s < 0.70) return 'breeze';
+        return 'windy';
+      }
+      if (r < 0.35) return 'sunny';
+      if (r < 0.70) return 'breeze';
+      if (r < 0.90) return 'windy';
+      return 'gale';
+    };
+
     const spawnLeafBurst = (x, y, vx, vy, sc, spriteIdx, life = 0.65) => {
-      if (leafSys.bursts.length >= 88) leafSys.bursts.shift();
+      if (leafSys.bursts.length >= 130) leafSys.bursts.shift();
       leafSys.bursts.push({
         x, y, vx, vy, sc, sprite: spriteIdx, life, maxLife: life,
         rot: Math.random() * TWO_PI,
@@ -507,22 +597,186 @@
       }
     };
 
-    const stepAutumnWorld = (w, h, groundY, dtSec, cast) => {
+    const stepAutumnWorld = (w, h, groundY, dtSec, cast, directorState = null) => {
+      if (!dtSec || dtSec <= 0) {
+        if (!leafSys.baseDepth) ensureLeafField(w);
+        return;
+      }
       ensureLeafField(w);
-      const dt = Math.min(0.05, Math.max(0.004, dtSec));
+      const dt = Math.min(0.05, dtSec);
+      const wScale = Math.max(1, Math.min(2.1, w / 440));
       leafSys.taskElapsed += dt;
 
-      if (leafSys.gustPower > 0) {
-        leafSys.gustPower = Math.max(0, leafSys.gustPower - dt * 0.32);
+      const bArr = leafSys.baseDepth;
+      const dArr = leafSys.depth;
+
+      const weatherOn = typeof api.getSetting === 'function' ? api.getSetting('stageWeather') !== false : true;
+      if (!weatherOn) {
+        leafSys.weather = 'sunny';
+        leafSys.galeActive = false;
+        leafSys.galeTimer = 0;
+        leafSys.gustPower = 0;
+        leafSys.windRibbons.length = 0;
+        leafSys.falling.length = 0;
       }
-      if (leafSys.autoBreeze) {
-        leafSys.gustTimer += dt;
-        if (leafSys.gustTimer >= leafSys.nextGustIn) {
-          leafSys.gustTimer = 0;
-          leafSys.nextGustIn = 8.5 + Math.random() * 7.5;
-          triggerAutumnGust(w);
-        } else if (leafSys.falling.length < 5 && Math.random() < dt * 0.85) {
-          spawnFallingLeaf(w, null, false);
+      let gEnv = 0;
+      if (leafSys.galeActive) {
+        leafSys.galeTimer += dt;
+        const gProg = leafSys.galeTimer / Math.max(1, leafSys.galeDur);
+        gEnv = gProg < 0.12 ? (gProg / 0.12) : (gProg > 0.84 ? Math.max(0, (1 - gProg) / 0.16) : 1.0);
+        leafSys.gustDir = leafSys.galeDir;
+        leafSys.gustPower = Math.max(leafSys.gustPower, 1.35 * gEnv);
+
+        leafSys.galeRibbonAcc += dt;
+        if (leafSys.galeRibbonAcc >= 0.28 && gEnv > 0.22) {
+          leafSys.galeRibbonAcc = 0;
+          leafSys.windRibbons.push({
+            x: leafSys.galeDir < 0 ? (w + 24) : -24,
+            y: 6 + Math.random() * Math.max(20, groundY - 8),
+            len: 64 + Math.random() * 64,
+            vx: leafSys.galeDir * (260 + Math.random() * 110),
+            dir: leafSys.galeDir,
+            gale: true,
+            life: 1.25,
+            maxLife: 1.25,
+            amp: 3.4 + Math.random() * 3.2,
+            phase: Math.random() * TWO_PI,
+          });
+        }
+
+        // 大风持续把落叶堆与土层吹薄至清爽薄地基
+        const erodeRate = 1.48 * gEnv * dt;
+        for (let i = 1; i < leafSys.cols - 1; i += 1) {
+          const tap = edgeTaper(i * LEAF_STEP, w);
+          const bareFloor = 2.0 * tap;
+          if (bArr[i] > bareFloor) bArr[i] = Math.max(bareFloor, bArr[i] - erodeRate);
+          if (dArr[i] > bareFloor) dArr[i] = Math.max(bareFloor, dArr[i] - erodeRate * 1.12);
+        }
+
+        // 把地面上的落叶一片片卷起吹飞
+        leafSys.galeSweepAcc += dt * (18 + 28 * gEnv);
+        while (leafSys.galeSweepAcc >= 1) {
+          leafSys.galeSweepAcc -= 1;
+          let lifted = null;
+          if (leafSys.bedLeaves.length > 0) {
+            const pick = Math.floor(Math.random() * leafSys.bedLeaves.length);
+            lifted = leafSys.bedLeaves.splice(pick, 1)[0];
+          } else if (leafSys.fgLeaves.length > 0) {
+            const pick = Math.floor(Math.random() * leafSys.fgLeaves.length);
+            lifted = leafSys.fgLeaves.splice(pick, 1)[0];
+          }
+          if (lifted) {
+            const ly = groundY - getLeafDepthAt(lifted.x) * (lifted.hFrac || 0.6);
+            spawnLeafBurst(
+              lifted.x,
+              ly,
+              leafSys.galeDir * (145 + Math.random() * 135),
+              -26 - Math.random() * 48,
+              Math.max(0.34, lifted.sx || 0.40),
+              lifted.sprite % 6,
+              1.15 + Math.random() * 0.75
+            );
+          } else {
+            if (gEnv > 0.35 && Math.random() < 0.48) {
+              spawnLeafBurst(
+                leafSys.galeDir < 0 ? (w + 10) : -10,
+                8 + Math.random() * Math.max(18, groundY - 12),
+                leafSys.galeDir * (185 + Math.random() * 125),
+                -10 + Math.random() * 24,
+                0.38 + Math.random() * 0.16,
+                Math.floor(Math.random() * 6),
+                1.35 + Math.random() * 0.75
+              );
+            }
+            break;
+          }
+        }
+
+        if (leafSys.galeTimer >= leafSys.galeDur) {
+          leafSys.fullAccumSec = 0;
+          leafSys.nextGaleWait = 85 + Math.random() * 45;
+          // 超大风结束后切回温和天气，留出 5.5~8.5 秒平静缓冲期后再让小动物陆续出来
+          setAutumnWeather(rollNextWeather(true), w);
+          leafSys.postGaleDelay = 5.5 + Math.random() * 3.0;
+          if (directorState) {
+            directorState.cooldown = Math.max(directorState.cooldown || 0, leafSys.postGaleDelay);
+          }
+        }
+      } else {
+        // 非超大风天气的常规风力衰减
+        const minGust = leafSys.weather === 'windy' ? 0.58 : 0;
+        if (leafSys.gustPower > minGust) {
+          leafSys.gustPower = Math.max(minGust, leafSys.gustPower - dt * 0.32);
+        }
+
+        if (weatherOn && leafSys.autoBreeze) {
+          // 天气定时轮换（晴天 35% / 微风落叶 35% / 大风落叶 20% / 超大风 10%）
+          if (!leafSys.weatherLocked) {
+            leafSys.weatherTimer += dt;
+            if (leafSys.weatherTimer >= leafSys.weatherDur) {
+              setAutumnWeather(rollNextWeather(false), w);
+            }
+          }
+
+          if (!leafSys.galeActive) {
+            if (leafSys.weather === 'sunny') {
+              // 晴天：偶有零星飘叶，氛围明媚清爽
+              const maxSunny = Math.max(2, Math.round(2 * wScale));
+              if (leafSys.falling.length < maxSunny && Math.random() < dt * 0.25 * wScale) {
+                spawnFallingLeaf(w, null, false);
+              }
+            } else if (leafSys.weather === 'breeze') {
+              // 微风落叶：舒缓持续飘落并稳步堆积土层
+              leafSys.gustTimer += dt;
+              const maxBreeze = Math.round(5 * wScale);
+              if (leafSys.gustTimer >= leafSys.nextGustIn) {
+                leafSys.gustTimer = 0;
+                leafSys.nextGustIn = 9.5 + Math.random() * 7.0;
+                triggerAutumnGust(w);
+              } else if (leafSys.falling.length < maxBreeze && Math.random() < dt * 1.05 * wScale) {
+                spawnFallingLeaf(w, null, false);
+              }
+            } else if (leafSys.weather === 'windy') {
+              // 大风落叶：高频阵风与密集落叶，土层明显加速增厚
+              leafSys.gustTimer += dt;
+              leafSys.windyRibbonAcc += dt;
+              if (leafSys.windyRibbonAcc >= 1.55) {
+                leafSys.windyRibbonAcc = 0;
+                leafSys.windRibbons.push({
+                  x: leafSys.gustDir < 0 ? (w + 20) : -20,
+                  y: 10 + Math.random() * Math.max(18, groundY - 10),
+                  len: 58 + Math.random() * 48,
+                  vx: leafSys.gustDir * (205 + Math.random() * 70),
+                  dir: leafSys.gustDir,
+                  life: 1.35,
+                  maxLife: 1.35,
+                  amp: 3.2 + Math.random() * 2.6,
+                  phase: Math.random() * TWO_PI,
+                });
+              }
+              const maxWindy = Math.round(11 * wScale);
+              if (leafSys.gustTimer >= leafSys.nextGustIn) {
+                leafSys.gustTimer = 0;
+                leafSys.nextGustIn = 4.2 + Math.random() * 3.2;
+                triggerAutumnGust(w);
+              } else if (leafSys.falling.length < maxWindy && Math.random() < dt * 2.45 * wScale) {
+                spawnFallingLeaf(w, null, true);
+              }
+            }
+
+            // 长时间堆满保底：土层长时间饱和后也必然迎来一次超大风清场
+            if (!leafSys.weatherLocked && leafSys.cols > 14) {
+              let sumD = 0;
+              const cnt = leafSys.cols - 12;
+              for (let i = 6; i < leafSys.cols - 6; i += 1) sumD += bArr[i];
+              const avgD = sumD / Math.max(1, cnt);
+              if (avgD >= 12.0) leafSys.fullAccumSec += dt;
+              else if (avgD >= 9.6) leafSys.fullAccumSec += dt * 0.25;
+              if (leafSys.fullAccumSec >= leafSys.nextGaleWait) {
+                startAutumnGale(w);
+              }
+            }
+          }
         }
       }
 
@@ -530,12 +784,10 @@
         const r = leafSys.windRibbons[i];
         r.life -= dt;
         r.x += r.vx * dt;
-        r.phase += dt * 4.5;
+        r.phase += dt * (r.gale ? 6.8 : 4.5);
         if (r.life <= 0) leafSys.windRibbons.splice(i, 1);
       }
 
-      const bArr = leafSys.baseDepth;
-      const dArr = leafSys.depth;
       for (let i = 2; i < leafSys.cols - 2; i += 1) {
         const diffL = bArr[i] - bArr[i - 1];
         if (diffL > 1.2) {
@@ -552,21 +804,25 @@
         else if (dArr[i] > goal + 1.2) dArr[i] -= (dArr[i] - goal) * Math.min(1, dt * 0.16);
       }
 
-      const windPush = leafSys.gustDir * leafSys.gustPower * 0.85;
+      const windPush = leafSys.galeActive
+        ? (leafSys.galeDir * (2.6 * gEnv + 0.5))
+        : (leafSys.gustDir * leafSys.gustPower * 0.85);
       for (let i = leafSys.falling.length - 1; i >= 0; i -= 1) {
         const lf = leafSys.falling[i];
-        lf.phase += dt * 2.8;
-        lf.rot += lf.vrot * (dt * 60);
-        lf.tumble += lf.vtumble * (dt * 60);
+        lf.phase += dt * (leafSys.galeActive ? 5.0 : 2.8);
+        lf.rot += lf.vrot * (dt * (leafSys.galeActive ? 110 : 60));
+        lf.tumble += lf.vtumble * (dt * (leafSys.galeActive ? 95 : 60));
         lf.x += (lf.vx + windPush + Math.sin(lf.phase) * 0.42) * (dt * 60);
-        lf.y += lf.vy * (dt * 60);
-        if (lf.x < -14 || lf.x > w + 14) {
+        lf.y += lf.vy * (leafSys.galeActive ? 0.45 : 1.0) * (dt * 60);
+        if (lf.x < -18 || lf.x > w + 18) {
           leafSys.falling.splice(i, 1);
           continue;
         }
         const surfY = groundY - getLeafDepthAt(lf.x);
         if (lf.y >= surfY) {
-          depositLeafAt(lf.x, lf.sprite, lf.depositAmt);
+          if (!leafSys.galeActive) {
+            depositLeafAt(lf.x, lf.sprite, lf.depositAmt);
+          }
           leafSys.falling.splice(i, 1);
         }
       }
@@ -574,15 +830,20 @@
       for (let i = leafSys.bursts.length - 1; i >= 0; i -= 1) {
         const b = leafSys.bursts[i];
         b.life -= dt;
-        if (b.life <= 0) { leafSys.bursts.splice(i, 1); continue; }
-        b.vy += 66 * dt;
-        b.vx *= (1 - 1.25 * dt);
+        if (b.life <= 0 || b.x < -30 || b.x > w + 30) { leafSys.bursts.splice(i, 1); continue; }
+        if (leafSys.galeActive) {
+          b.vx += leafSys.galeDir * 150 * gEnv * dt;
+          b.vy += 22 * dt;
+        } else {
+          b.vy += 66 * dt;
+          b.vx *= (1 - 1.25 * dt);
+        }
         b.x += b.vx * dt;
         b.y += b.vy * dt;
         b.rot += b.vrot * dt;
-        b.tumble += 7.5 * dt;
+        b.tumble += (leafSys.galeActive ? 11.5 : 7.5) * dt;
         const surfY = groundY - getLeafDepthAt(b.x);
-        if (b.y >= surfY && b.vy > 0) leafSys.bursts.splice(i, 1);
+        if (!leafSys.galeActive && b.y >= surfY && b.vy > 0) leafSys.bursts.splice(i, 1);
       }
 
       for (let i = 0; i < leafSys.bedLeaves.length; i += 1) {
@@ -592,18 +853,89 @@
         if (leafSys.fgLeaves[i].rustle > 0) leafSys.fgLeaves[i].rustle = Math.max(0, leafSys.fgLeaves[i].rustle - dt * 2.6);
       }
 
+      // 按天气动态调控小动物出场频率（舒缓自然，不密集出动；大风过后留平静缓冲期）
+      if (leafSys.postGaleDelay > 0 && !leafSys.galeActive) {
+        if (leafSys.weather === 'sunny' || leafSys.weather === 'breeze') {
+          leafSys.postGaleDelay = Math.max(0, leafSys.postGaleDelay - dt);
+        }
+      }
+      if (directorState && Array.isArray(cast)) {
+        if (cast.length > 0) {
+          leafSys._waitApplied = false;
+        } else if (leafSys.galeActive) {
+          if (leafSys.galeScouted) {
+            directorState.cooldown = Math.max(directorState.cooldown || 0, 0.85);
+          } else {
+            // 超大风刚起且场上无动物时，派出一只探头打哆嗦再跑回
+            directorState.cooldown = Math.min(directorState.cooldown || 0.4, 0.35);
+          }
+        } else if (leafSys.postGaleDelay > 0) {
+          directorState.cooldown = Math.max(directorState.cooldown || 0, 0.85);
+        } else if (!leafSys._waitApplied) {
+          leafSys._waitApplied = true;
+          if (leafSys.weather === 'sunny' || leafSys.weather === 'breeze') {
+            directorState.cooldown = 3.0 + Math.random() * 2.8;
+          } else if (leafSys.weather === 'windy') {
+            directorState.cooldown = 7.5 + Math.random() * 4.5;
+          }
+        }
+      }
+
       // 小动物物理联动（无沾叶、无雪橇犬同款抖毛）
       if (Array.isArray(cast)) {
         for (let i = 0; i < cast.length; i += 1) {
           const c = cast[i];
           if (!c || c.done) continue;
 
+          // 大风天气：刚冒头就冷得打哆嗦，随即掉头撒腿跑走
+          if (leafSys.galeActive) {
+            if (!c._galePhase) {
+              if (c.x > 28 && c.x < w - 28) {
+                if (directorState && directorState.group) directorState.group = null;
+                c._galePhase = 'shiver';
+                c._galeShiverTimer = 0;
+                c.state = 'shiver';
+                c.curSpeed = 0;
+                c.didPause = true;
+                c.didBurst = true;
+                c.pauseX = -1e5;
+                c.burstX = -1e5;
+                c.pauseDur = 1.20;
+                c.stateTimer = 0;
+                leafSys.galeScouted = true;
+              }
+            } else if (c._galePhase === 'shiver') {
+              c._galeShiverTimer += dt;
+              if (c._galeShiverTimer >= 1.05 || c.state !== 'shiver') {
+                c._galePhase = 'flee';
+                const fleeDir = c.x < w * 0.5 ? -1 : 1;
+                c.dir = fleeDir;
+                c.facing = fleeDir;
+                c.state = 'chase';
+                c.speed = Math.max(c.speed * 1.35, 1.28);
+                c.curSpeed = 1.08;
+                c.stateTimer = 0;
+                for (let k = 0; k < 3; k += 1) {
+                  spawnLeafBurst(
+                    c.x - fleeDir * 6,
+                    groundY - getLeafDepthAt(c.x),
+                    leafSys.galeDir * (110 + Math.random() * 80),
+                    -24 - Math.random() * 26,
+                    0.36 + Math.random() * 0.14,
+                    Math.floor(Math.random() * 6),
+                    0.85 + Math.random() * 0.35
+                  );
+                }
+              }
+            }
+          }
+
           // 支持预览面板一键点播专属动作
           if (leafSys.pendingAction && c.x > 36 && c.x < w - 36) {
             c.state = leafSys.pendingAction;
             c.curSpeed = 0;
             c.didPause = true;
-            c.pauseDur = 2.15;
+            c.pauseDur = 2.40;
             c.stateTimer = 0;
             c._pounceBursted = false;
             c._hidePopped = false;
@@ -628,7 +960,7 @@
             const fIdx = Math.floor((norm / TWO_PI) * 4) % 4;
             if (c._lastStepFrame !== fIdx) {
               c._lastStepFrame = fIdx;
-              const isDash = (c.curSpeed || 0) >= 1.5 || c.state === 'chase';
+              const isDash = (c.curSpeed || 0) >= 1.05 || c.state === 'chase';
               const id = c.actor && c.actor.id;
               const wt = id === 'fox' ? 1.12 : (id === 'squirrel' ? 0.80 : 0.95);
               if (fIdx === 1) {
@@ -639,7 +971,7 @@
             }
           } else if (c.state === 'pounce') {
             // 狐狸伏地猛扑落地的瞬间炸开一蓬秋叶
-            if (c.stateTimer >= 0.86 && !c._pounceBursted) {
+            if (c.stateTimer >= 1.02 && !c._pounceBursted) {
               c._pounceBursted = true;
               stampLeafPrint(c.x + faceDir * 8, 2.4, groundY, 7);
               rustleLeavesNear(c.x + faceDir * 8, 28, 1.0);
@@ -648,7 +980,7 @@
             }
           } else if (c.state === 'hide_leaf') {
             // 钻叶躲猫猫钻出瞬间轻扬几片秋叶
-            if (c.stateTimer >= 1.48 && !c._hidePopped) {
+            if (c.stateTimer >= 1.70 && !c._hidePopped) {
               c._hidePopped = true;
               stampLeafPrint(c.x, 1.4, groundY, 5);
             } else if (c.stateTimer < 0.2) {
@@ -657,12 +989,12 @@
           } else if (c.state === 'stash') {
             // 松鼠藏橡果轻拍落叶
             c._stashAcc = (c._stashAcc || 0) + dt;
-            if (c.stateTimer < 1.15 && c._stashAcc >= 0.24) {
+            if (c.stateTimer < 1.35 && c._stashAcc >= 0.28) {
               c._stashAcc = 0;
               stampLeafPrint(c.x + faceDir * 6, 0.9, groundY, 2);
             }
           } else if (c.state === 'hop') {
-            const hs = Math.abs(Math.sin(c.phase * 1.35));
+            const hs = Math.abs(Math.sin(c.phase * 1.20));
             if (hs < 0.22 && !c._hopStamped) {
               c._hopStamped = true;
               stampLeafPrint(c.x, 1.45, groundY, 3);
@@ -674,8 +1006,8 @@
       }
     };
 
-    const drawAutumnStageBg = (ctx, w, h, groundY, dtSec, d, cast) => {
-      stepAutumnWorld(w, h, groundY, dtSec, cast);
+    const drawAutumnStageBg = (ctx, w, h, groundY, dtSec, d, cast, directorState = null) => {
+      stepAutumnWorld(w, h, groundY, dtSec, cast, directorState);
 
       if (leafSys.windRibbons.length > 0) {
         ctx.save();
@@ -683,14 +1015,16 @@
         for (let i = 0; i < leafSys.windRibbons.length; i += 1) {
           const r = leafSys.windRibbons[i];
           const p = r.life / r.maxLife;
-          const alpha = Math.sin(p * Math.PI) * (d ? 0.24 : 0.28);
+          const baseA = r.gale ? (d ? 0.36 : 0.42) : (d ? 0.24 : 0.28);
+          const alpha = Math.sin(p * Math.PI) * baseA;
           if (alpha <= 0.01) continue;
           ctx.strokeStyle = d ? `rgba(253,210,150,${alpha.toFixed(3)})` : `rgba(234,120,42,${alpha.toFixed(3)})`;
-          ctx.lineWidth = 1.25;
+          ctx.lineWidth = r.gale ? 1.65 : 1.25;
           ctx.beginPath();
+          const rDir = r.dir || leafSys.gustDir;
           const x0 = r.x;
-          const x1 = r.x - leafSys.gustDir * r.len * 0.5;
-          const x2 = r.x - leafSys.gustDir * r.len;
+          const x1 = r.x - rDir * r.len * 0.5;
+          const x2 = r.x - rDir * r.len;
           ctx.moveTo(x0, r.y + Math.sin(r.phase) * r.amp);
           ctx.quadraticCurveTo(x1, r.y - Math.cos(r.phase) * r.amp * 1.3, x2, r.y + Math.sin(r.phase + 1.4) * r.amp * 0.6);
           ctx.stroke();
@@ -714,12 +1048,12 @@
       ctx.moveTo(0, groundY + 2);
       for (let i = 0; i < leafSys.cols; i += 1) {
         const x = Math.min(w, i * LEAF_STEP);
-        const underH = Math.max(0, dArr[i] - 1.8);
+        const underH = Math.max(0, dArr[i] - 1.0);
         const y = groundY - underH;
         if (i === 0) ctx.lineTo(x, y);
         else {
           const px = Math.min(w, (i - 1) * LEAF_STEP);
-          const py = groundY - Math.max(0, dArr[i - 1] - 1.8);
+          const py = groundY - Math.max(0, dArr[i - 1] - 1.0);
           ctx.quadraticCurveTo(px, py, (px + x) * 0.5, (py + y) * 0.5);
         }
       }
@@ -744,18 +1078,29 @@
       ctx.restore();
 
       const atlas = getLeafAtlas(d);
+      const buckets = leafSys._layerBuckets || (leafSys._layerBuckets = [[], [], []]);
+      buckets[0].length = 0;
+      buckets[1].length = 0;
+      buckets[2].length = 0;
+      for (let i = 0; i < leafSys.bedLeaves.length; i += 1) {
+        const lf = leafSys.bedLeaves[i];
+        const bIdx = lf.layer === 0 ? 0 : (lf.layer === 1 ? 1 : 2);
+        buckets[bIdx].push(lf);
+      }
       for (let pass = 0; pass <= 2; pass += 1) {
-        for (let i = 0; i < leafSys.bedLeaves.length; i += 1) {
-          const lf = leafSys.bedLeaves[i];
-          if (lf.layer !== pass) continue;
+        const list = buckets[pass];
+        const alphaMul = pass === 0 ? 0.86 : (pass === 1 ? 0.94 : 0.98);
+        const yOff = pass === 0 ? 1.0 : 0.4;
+        for (let i = 0; i < list.length; i += 1) {
+          const lf = list[i];
           const localH = getLeafDepthAt(lf.x);
           if (localH < lf.minDepth) continue;
-          const y = groundY - localH * lf.hFrac + (pass === 0 ? 1.0 : 0.4);
+          const y = groundY - localH * lf.hFrac + yOff;
           const rBoost = lf.rustle * 0.42;
           const sp = atlas[lf.sprite % atlas.length];
           if (!sp) continue;
           ctx.save();
-          ctx.globalAlpha *= (pass === 0 ? 0.86 : (pass === 1 ? 0.94 : 0.98));
+          ctx.globalAlpha *= alphaMul;
           ctx.translate(lf.x, y - lf.rustle * 1.4);
           ctx.rotate(lf.rot + Math.sin(lf.x + lf.rustle * 8) * rBoost);
           ctx.scale(lf.sx, lf.sy);
@@ -822,7 +1167,7 @@
         return false;
       }
       const isMoving = state === 'enter' || state === 'run' || state === 'chase' || state === 'exit';
-      const isDash = isMoving && (curSpeed >= 1.55 || state === 'chase');
+      const isDash = isMoving && (curSpeed >= 0.82 || state === 'chase');
       const isRabbit = key === 'rabbit';
 
       let frameIdx = 0;
@@ -830,16 +1175,16 @@
       let subPhase = 0;
       const nFrames = seq.length;
       if (isMoving) {
-        const speedMul = isDash ? 1.18 : 1.0;
+        const speedMul = isDash ? 1.12 : 0.92;
         const norm = (((phase * speedMul) % TWO_PI) + TWO_PI) % TWO_PI;
         frameIdx = Math.floor((norm / TWO_PI) * nFrames) % nFrames;
         const gFloat = (norm / TWO_PI) * 4;
         gaitBeat = Math.floor(gFloat) % 4;
         subPhase = gFloat - Math.floor(gFloat);
       } else if (state === 'pounce') {
-        frameIdx = (timer >= 0.44 && timer < 0.88) ? 1 : (isRabbit ? 6 : 3);
+        frameIdx = (timer >= 0.52 && timer < 1.04) ? 1 : (isRabbit ? 6 : 3);
       } else if (state === 'stash' || state === 'dig') {
-        frameIdx = Math.floor(phase * 2.2) % nFrames;
+        frameIdx = Math.floor(phase * 1.75) % nFrames;
       } else {
         frameIdx = Math.min(isRabbit ? 6 : 3, nFrames - 1);
       }
@@ -878,8 +1223,8 @@
           gaitSy = 1 - 0.018 * dashGain;
           gaitLean = isDash ? 0.050 : 0.022;
         }
-      } else if (state === 'pounce' && timer >= 0.44 && timer < 0.88) {
-        const arc = Math.sin(((timer - 0.44) / 0.44) * Math.PI);
+      } else if (state === 'pounce' && timer >= 0.52 && timer < 1.04) {
+        const arc = Math.sin(((timer - 0.52) / 0.52) * Math.PI);
         shadowScale = Math.max(0.45, 1 - arc * 0.5);
       }
 
@@ -901,24 +1246,24 @@
 
       } else if (state === 'pounce') {
         // 狐狸专属：伏地蓄力摇尾 -> 优雅弧线猛扑进落叶堆 -> 欢快起身
-        if (timer < 0.44) {
-          const p = timer / 0.44;
-          const wiggle = Math.sin(timer * 34) * 0.04 * p;
+        if (timer < 0.52) {
+          const p = timer / 0.52;
+          const wiggle = Math.sin(timer * 20) * 0.04 * p;
           ctx.translate(-p * 3, p * 2.2);
           ctx.rotate(-0.08 * p + wiggle);
           ctx.scale(1 + 0.09 * p, 1 - 0.14 * p);
           ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
           // 前方落叶堆里微微颤动的一片金银杏吸引注意力
-          drawAtlasLeaf(ctx, 3, drawW * 0.55 + Math.sin(timer * 24) * 1.4, -2.5, 0.34, 0.24, Math.sin(timer * 20) * 0.4, 0.92, d);
-        } else if (timer < 0.88) {
-          const p = (timer - 0.44) / 0.44;
+          drawAtlasLeaf(ctx, 3, drawW * 0.55 + Math.sin(timer * 15) * 1.4, -2.5, 0.34, 0.24, Math.sin(timer * 13) * 0.4, 0.92, d);
+        } else if (timer < 1.04) {
+          const p = (timer - 0.52) / 0.52;
           const arc = Math.sin(p * Math.PI);
           ctx.translate(p * 8, -arc * 15.5);
           ctx.rotate(p < 0.48 ? -0.24 * arc : 0.28 * arc);
           ctx.scale(1.06, 0.95);
           ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
         } else {
-          const p = Math.min(1, (timer - 0.88) / 0.45);
+          const p = Math.min(1, (timer - 1.04) / 0.52);
           const bounce = Math.sin(p * Math.PI);
           ctx.translate(8 * (1 - p * 0.5), (1 - p) * 2.5 - bounce * 2.0);
           ctx.rotate((1 - p) * 0.14);
@@ -931,30 +1276,30 @@
 
       } else if (state === 'nibble') {
         // 松鼠 & 小兔专属：立起捧着小橡果咔嚓咔嚓啃食 + 音符飘起
-        const chew = Math.abs(Math.sin(timer * 15));
+        const chew = Math.abs(Math.sin(timer * 10.2));
         ctx.rotate(-0.12 - chew * 0.035);
         ctx.scale(0.96 + chew * 0.025, 1.04 - chew * 0.03);
         ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
         // 嘴边的小橡果跟着节奏轻晃
         drawAcorn(ctx, drawW * 0.36, -drawH * 0.44 + chew * 1.1, 0.95, 0.25 - chew * 0.18, 0.96, d);
         // 飘出小音符
-        const nt = (timer * 0.85) % 1;
+        const nt = (timer * 0.58) % 1;
         drawNote(ctx, drawW * 0.22 + Math.sin(nt * 5) * 3, -drawH - 2 - nt * 11, 0.9, Math.sin(nt * Math.PI), d, dir);
 
       } else if (state === 'catch_leaf') {
         // 三小只通用：仰头追踪眼前飘落的一片亮红枫叶 -> 轻巧起跳扑接
-        const leafT = Math.min(1, timer / 1.55);
-        const lx = drawW * 0.46 + Math.sin(leafT * 7.5) * 6.5;
+        const leafT = Math.min(1, timer / 1.85);
+        const lx = drawW * 0.46 + Math.sin(leafT * 6.2) * 6.5;
         const ly = -drawH - 12 + leafT * (drawH * 0.62);
-        const jumpP = (timer > 0.72 && timer < 1.24) ? Math.sin(((timer - 0.72) / 0.52) * Math.PI) : 0;
+        const jumpP = (timer > 0.85 && timer < 1.48) ? Math.sin(((timer - 0.85) / 0.63) * Math.PI) : 0;
         ctx.translate(jumpP * 3.5, -jumpP * 11.0);
         ctx.rotate(-0.14 - jumpP * 0.10);
         ctx.scale(1 - jumpP * 0.04, 1 + jumpP * 0.06);
         ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
-        if (timer < 1.05) {
-          drawAtlasLeaf(ctx, 0, lx, ly, 0.44, 0.34 + 0.12 * Math.cos(timer * 8), timer * 3.2, 0.96, d);
+        if (timer < 1.25) {
+          drawAtlasLeaf(ctx, 0, lx, ly, 0.44, 0.34 + 0.12 * Math.cos(timer * 5.2), timer * 2.1, 0.96, d);
         } else {
-          const sp = Math.min(1, (timer - 1.05) / 0.45);
+          const sp = Math.min(1, (timer - 1.25) / 0.52);
           drawSparkle(ctx, drawW * 0.42, -drawH * 0.65 - sp * 6, 3.4, (1 - sp) * 0.92, d ? '#FDBA74' : '#EA580C');
           drawAtlasLeaf(ctx, 0, drawW * 0.44 + sp * 10, -drawH * 0.55 - sp * 8, 0.40, 0.32, sp * 4.5, (1 - sp) * 0.9, d);
         }
@@ -963,13 +1308,13 @@
         // 小兔 & 狐狸专属：钻进落叶堆躲猫猫 -> 露头左右张望 -> 欢快钻出
         let duck = 0;
         let peekRot = 0;
-        if (timer < 0.32) {
-          duck = (timer / 0.32) * 8.5;
-        } else if (timer < 1.46) {
-          duck = 8.5 + Math.sin(timer * 5.5) * 0.8;
-          peekRot = Math.sin((timer - 0.32) * 4.8) * 0.11;
+        if (timer < 0.38) {
+          duck = (timer / 0.38) * 8.5;
+        } else if (timer < 1.70) {
+          duck = 8.5 + Math.sin(timer * 4.0) * 0.8;
+          peekRot = Math.sin((timer - 0.38) * 3.6) * 0.11;
         } else {
-          const pop = Math.min(1, (timer - 1.46) / 0.42);
+          const pop = Math.min(1, (timer - 1.70) / 0.50);
           duck = 8.5 * (1 - pop) - Math.sin(pop * Math.PI) * 5.5;
         }
         ctx.save();
@@ -978,7 +1323,7 @@
         ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
         ctx.restore();
         // 躲猫猫时身前临时堆起的 4 片鲜艳落叶小丘（遮住下半身，只露可爱脑袋）
-        const moundA = timer < 1.65 ? Math.min(1, timer / 0.25) : Math.max(0, 1 - (timer - 1.65) / 0.25);
+        const moundA = timer < 1.95 ? Math.min(1, timer / 0.30) : Math.max(0, 1 - (timer - 1.95) / 0.30);
         if (moundA > 0.02) {
           drawAtlasLeaf(ctx, 0, -drawW * 0.24, -4.5, 0.46, 0.32, -0.35, moundA * 0.96, d);
           drawAtlasLeaf(ctx, 3, drawW * 0.04, -5.8, 0.48, 0.34, 0.22, moundA * 0.98, d);
@@ -988,7 +1333,7 @@
 
       } else if (state === 'stretch') {
         // 狐狸 & 小兔专属：晴日暖阳柔光下舒展伸大懒腰
-        const p = Math.min(1, timer / 1.75);
+        const p = Math.min(1, timer / 2.05);
         const sCurve = Math.sin(p * Math.PI);
         // 极淡暖阳斜射光晕
         ctx.save();
@@ -1011,17 +1356,17 @@
 
       } else if (state === 'stash') {
         // 松鼠专属：往落叶堆里藏橡果、拍平、鬼祟左右张望护粮
-        if (timer < 1.15) {
-          const pat = Math.abs(Math.sin(timer * 13));
+        if (timer < 1.35) {
+          const pat = Math.abs(Math.sin(timer * 9.5));
           ctx.translate(0, pat * 1.0);
           ctx.rotate(0.11 + pat * 0.04);
           ctx.scale(1 + pat * 0.025, 1 - pat * 0.03);
           ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
-          const sink = Math.min(1, timer / 0.95);
+          const sink = Math.min(1, timer / 1.15);
           drawAcorn(ctx, drawW * 0.40, -5.5 + sink * 4.5, 0.92, 0.2, (1 - sink * 0.75) * 0.95, d);
         } else {
           // 藏好后直起身机警左右张望
-          const look = Math.sin((timer - 1.15) * 6.5);
+          const look = Math.sin((timer - 1.35) * 4.8);
           ctx.rotate(look * 0.08);
           ctx.scale(0.97, 1.03);
           ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
@@ -1030,31 +1375,53 @@
 
       } else if (state === 'sniff') {
         // 团体事件 meet：开心地凑近分享橡果
-        const bob = Math.sin(phase * 1.8) * 0.02;
+        const bob = Math.sin(phase * 1.45) * 0.02;
         ctx.rotate(0.08 + bob);
         ctx.scale(1 + bob, 1 - bob);
         ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
 
       } else if (state === 'dig') {
         // 团体事件 toss / party：轻巧向上轻扑拍打空中的红枫叶
-        const swat = Math.abs(Math.sin(phase * 2.2));
+        const swat = Math.abs(Math.sin(phase * 1.75));
         ctx.translate(0, -swat * 3.5);
         ctx.rotate(-0.08 - swat * 0.06);
         ctx.scale(1 - swat * 0.03, 1 + swat * 0.05);
         ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
 
+      } else if (state === 'shiver') {
+        // 大风天气专属：冷得缩成一团打哆嗦 + 两侧寒风颤抖纹
+        const vibX = Math.sin(timer * 42) * 1.6;
+        const vibY = Math.cos(timer * 36) * 0.50;
+        ctx.translate(vibX, vibY + 1.2);
+        ctx.rotate(Math.sin(timer * 38) * 0.048);
+        ctx.scale(0.92, 0.94);
+        ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
+        ctx.save();
+        ctx.strokeStyle = d ? 'rgba(186,230,253,0.82)' : 'rgba(14,116,144,0.72)';
+        ctx.lineWidth = 1.25;
+        ctx.lineCap = 'round';
+        const wave = Math.sin(timer * 32) * 1.1;
+        for (const side of [-1, 1]) {
+          const sx = side * (drawW * 0.44 + 2.5);
+          ctx.beginPath();
+          ctx.moveTo(sx, -drawH * 0.76 + wave);
+          ctx.quadraticCurveTo(sx + side * 2.8, -drawH * 0.62, sx, -drawH * 0.48 + wave);
+          ctx.stroke();
+        }
+        ctx.restore();
+
       } else if (state === 'hop') {
         // 团体事件欢快跳跃接枫叶/开派对
-        const hopSin = Math.abs(Math.sin(phase * 1.35));
+        const hopSin = Math.abs(Math.sin(phase * 1.20));
         const stretch = (hopSin - 0.45) * 0.065;
         ctx.scale(1 - stretch, 1 + stretch);
         ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
 
       } else {
         // look / idle：晴日惬意微呼吸观望
-        const breath = Math.sin(phase * 1.1) * 0.015;
+        const breath = Math.sin(phase * 0.85) * 0.015;
         ctx.scale(1 - breath * 0.6, 1 + breath);
-        ctx.rotate(Math.sin(phase * 0.85) * 0.06);
+        ctx.rotate(Math.sin(phase * 0.65) * 0.055);
         ctx.drawImage(img, -drawW * 0.5, -drawH + 1.5, drawW, drawH);
       }
 
@@ -1062,7 +1429,7 @@
       return true;
     };
 
-    window.__ATK_AUTUMN_STATUS__ = () => {
+    const autumnStatusFn = () => {
       let minD = 99, maxD = 0;
       if (leafSys.baseDepth && leafSys.cols > 12) {
         for (let i = 6; i < leafSys.cols - 6; i += 1) {
@@ -1074,16 +1441,19 @@
         minD = 4.0; maxD = 4.8;
       }
       return {
+        weather: leafSys.weather,
+        weatherRemaining: Math.max(0, Math.round(leafSys.weatherDur - leafSys.weatherTimer)),
         gustActive: leafSys.gustPower > 0.15,
+        galeActive: leafSys.galeActive,
         autoBreeze: leafSys.autoBreeze,
         minDepth: Number(minD.toFixed(1)),
         maxDepth: Number(maxD.toFixed(1)),
+        bedLeafCount: leafSys.bedLeaves.length,
         fallingCount: leafSys.falling.length,
         elapsed: Math.round(leafSys.taskElapsed),
       };
     };
-
-    return engine.mount(api, {
+    const dispose = engine.mount(api, {
       kind: 'autumn',
       baseAmbientCount: 20,
       resetAmbient: (n, w, h, randomY) => {
@@ -1103,25 +1473,26 @@
       },
       drawAmbient: (() => {
         const cache = {};
-        const mkLeaf = (sz, r, variant, dark, lineW) => {
+        const mkLeaf = (sz, r, variant, dark, lineW, ss) => {
           const cv = document.createElement('canvas');
-          cv.width = sz; cv.height = sz;
+          cv.width = sz * ss; cv.height = sz * ss;
           const c = cv.getContext('2d'); if (!c) return cv;
+          c.scale(ss, ss);
           c.translate(sz / 2, sz / 2);
           c.lineJoin = 'round';
           c.lineCap = 'round';
-          const strokeCol = dark ? 'rgba(251, 146, 60, 0.74)' : 'rgba(249, 115, 22, 0.70)';
-          const veinCol = dark ? 'rgba(254, 215, 170, 0.56)' : 'rgba(234, 88, 12, 0.42)';
+          const strokeCol = dark ? 'rgba(251, 146, 60, 0.94)' : 'rgba(234, 88, 12, 0.92)';
+          const veinCol = dark ? 'rgba(254, 215, 170, 0.72)' : 'rgba(234, 88, 12, 0.64)';
           if (variant === 0) {
             const g = c.createLinearGradient(-r, -r, r, r);
             if (dark) {
-              g.addColorStop(0, 'rgba(255, 237, 213, 0.56)');
-              g.addColorStop(0.55, 'rgba(253, 186, 116, 0.46)');
-              g.addColorStop(1, 'rgba(251, 146, 60, 0.42)');
+              g.addColorStop(0, 'rgba(255, 237, 213, 0.30)');
+              g.addColorStop(0.55, 'rgba(253, 186, 116, 0.24)');
+              g.addColorStop(1, 'rgba(251, 146, 60, 0.22)');
             } else {
-              g.addColorStop(0, 'rgba(255, 242, 224, 0.86)');
-              g.addColorStop(0.55, 'rgba(254, 215, 170, 0.76)');
-              g.addColorStop(1, 'rgba(253, 186, 116, 0.68)');
+              g.addColorStop(0, 'rgba(255, 242, 224, 0.38)');
+              g.addColorStop(0.55, 'rgba(254, 215, 170, 0.32)');
+              g.addColorStop(1, 'rgba(253, 186, 116, 0.28)');
             }
             c.fillStyle = g;
             c.beginPath();
@@ -1164,13 +1535,13 @@
           } else {
             const g = c.createLinearGradient(0, -r * 0.85, 0, r * 0.7);
             if (dark) {
-              g.addColorStop(0, 'rgba(255, 244, 214, 0.56)');
-              g.addColorStop(0.6, 'rgba(253, 200, 128, 0.46)');
-              g.addColorStop(1, 'rgba(251, 146, 60, 0.40)');
+              g.addColorStop(0, 'rgba(255, 244, 214, 0.30)');
+              g.addColorStop(0.6, 'rgba(253, 200, 128, 0.24)');
+              g.addColorStop(1, 'rgba(251, 146, 60, 0.20)');
             } else {
-              g.addColorStop(0, 'rgba(255, 247, 224, 0.86)');
-              g.addColorStop(0.6, 'rgba(254, 218, 168, 0.76)');
-              g.addColorStop(1, 'rgba(253, 186, 116, 0.66)');
+              g.addColorStop(0, 'rgba(255, 247, 224, 0.38)');
+              g.addColorStop(0.6, 'rgba(254, 218, 168, 0.32)');
+              g.addColorStop(1, 'rgba(253, 186, 116, 0.26)');
             }
             c.fillStyle = g;
             c.beginPath();
@@ -1200,20 +1571,21 @@
           }
           return cv;
         };
-        const get = (dark) => {
-          const k = dark ? 'd' : 'l';
+        const get = (dark, ss) => {
+          const k = (dark ? 'd' : 'l') + ss;
           if (cache[k]) return cache[k];
           const table = [
-            [0, 1].map((v) => mkLeaf(24, 7.6, v, dark, 0.75)),
-            [0, 1].map((v) => mkLeaf(32, 10.2, v, dark, 0.90)),
-            [0, 1].map((v) => mkLeaf(38, 12.2, v, dark, 1.00)),
+            [0, 1].map((v) => mkLeaf(24, 7.6, v, dark, 0.75, ss)),
+            [0, 1].map((v) => mkLeaf(32, 10.2, v, dark, 0.90, ss)),
+            [0, 1].map((v) => mkLeaf(38, 12.2, v, dark, 1.00, ss)),
           ];
           return (cache[k] = table);
         };
-        return (ctx, n, isDark) => {
-          const tier = get(isDark)[n.layer || 0];
+        return (ctx, n, isDark, _rrect, effScale) => {
+          const ss = (effScale || 1) > 4.0 ? 8 : 4;
+          const tier = get(isDark, ss)[n.layer || 0];
           const sp = tier[(n.variant || 0) % 2];
-          const dw = sp.width * n.size, dh = sp.height * n.size;
+          const dw = (sp.width / ss) * n.size, dh = (sp.height / ss) * n.size;
           ctx.drawImage(sp, -dw / 2, -dh / 2, dw, dh);
         };
       })(),
@@ -1232,6 +1604,13 @@
         if (opts.triggerGust && leafSys.width > 0) {
           triggerAutumnGust(leafSys.width, typeof opts.gustFocus === 'number' ? opts.gustFocus : null);
         }
+        if (opts.triggerGale && leafSys.width > 0 && !leafSys.galeActive) {
+          startAutumnGale(leafSys.width);
+        }
+        if (opts.weather === 'sunny' || opts.weather === 'breeze' || opts.weather === 'windy' || opts.weather === 'gale') {
+          leafSys.weatherLocked = Boolean(opts.lockWeather);
+          setAutumnWeather(opts.weather, leafSys.width || 600);
+        }
         if (typeof opts.triggerAction === 'string' && opts.triggerAction) {
           leafSys.pendingAction = opts.triggerAction;
         }
@@ -1246,7 +1625,7 @@
             if (opts.leafPreset === 'mounds') {
               for (let k = 0; k < 48; k += 1) {
                 const lx = 24 + Math.random() * Math.max(40, leafSys.width - 48);
-                if (getBaseDepthAt(lx) > 6.5) {
+                if (getBaseDepthAt(lx) > 6.5 && leafSys.bedLeaves.length < MAX_BED_LEAVES) {
                   leafSys.bedLeaves.push({
                     x: lx,
                     layer: 2,
@@ -1276,7 +1655,8 @@
         leafSys._underGrad = null;
         leafAtlasCache.l = null;
         leafAtlasCache.d = null;
-        delete window.__ATK_AUTUMN_STATUS__;
+        if (leafSys._layerBuckets) { leafSys._layerBuckets[0].length = 0; leafSys._layerBuckets[1].length = 0; leafSys._layerBuckets[2].length = 0; }
+        if (window.__ATK_AUTUMN_STATUS__ === autumnStatusFn) delete window.__ATK_AUTUMN_STATUS__;
       },
       sceneDirector: {
         height: 62,
@@ -1285,14 +1665,30 @@
         soloWeight: 0.52,
         duoWeight: 0.30,
         spacing: 46,
-        speed: 0.98,
+        speed: 0.86,
         allowBidirectional: true,
         enableGroupEvents: true,
-        cooldownMin: 0.45,
-        cooldownMax: 1.25,
+        cooldownMin: 3.0,
+        cooldownMax: 5.8,
         stopActions: ['pounce', 'nibble', 'catch_leaf', 'hide_leaf', 'stretch', 'stash'],
-        drawStageBg: drawAutumnStageBg,
-        drawStageFg: drawAutumnStageFg,
+        drawStageBg: (ctx, w, h, groundY, dtSec, d, cast, directorState) => {
+          if ((!dtSec || dtSec <= 0) && leafSys.width > 0 && Math.abs(w - leafSys.width) >= 2) {
+            ctx.save(); ctx.scale(w / leafSys.width, 1);
+            drawAutumnStageBg(ctx, leafSys.width, h, groundY, 0, d, cast, directorState);
+            ctx.restore();
+            return;
+          }
+          drawAutumnStageBg(ctx, w, h, groundY, dtSec, d, cast, directorState);
+        },
+        drawStageFg: (ctx, w, h, groundY, dtSec, d, cast, directorState) => {
+          if ((!dtSec || dtSec <= 0) && leafSys.width > 0 && Math.abs(w - leafSys.width) >= 2) {
+            ctx.save(); ctx.scale(w / leafSys.width, 1);
+            drawAutumnStageFg(ctx, leafSys.width, h, groundY, 0, d, cast, directorState);
+            ctx.restore();
+            return;
+          }
+          drawAutumnStageFg(ctx, w, h, groundY, dtSec, d, cast, directorState);
+        },
         drawGroupFx: (ctx, cast, g, groundY, d) => {
           const baseShift = cast && cast[0] ? (cast[0].sinkY || 0) : 0;
           const gy = groundY + baseShift;
@@ -1362,7 +1758,7 @@
         actors: [
           {
             id: 'fox',
-            speed: 1.10,
+            speed: 0.92,
             bounce: 0,
             tilt: 0,
             actions: ['pounce', 'catch_leaf', 'stretch', 'hide_leaf'],
@@ -1370,7 +1766,7 @@
           },
           {
             id: 'rabbit',
-            speed: 1.04,
+            speed: 0.88,
             bounce: 0,
             tilt: 0,
             actions: ['hide_leaf', 'nibble', 'catch_leaf', 'stretch'],
@@ -1378,7 +1774,7 @@
           },
           {
             id: 'squirrel',
-            speed: 1.16,
+            speed: 0.96,
             bounce: 0,
             tilt: 0,
             actions: ['nibble', 'stash', 'catch_leaf'],
@@ -1387,5 +1783,7 @@
         ],
       },
     });
+    if (dispose) window.__ATK_AUTUMN_STATUS__ = autumnStatusFn;
+    return dispose;
   };
 })();

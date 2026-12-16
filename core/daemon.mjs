@@ -27,12 +27,15 @@ const THEMES_DIR = path.join(ROOT_DIR, 'themes');
 const PID_FILE = path.join(ROOT_DIR, 'daemon.pid');
 const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const DEFAULT_PORTS = [9222, 9223, 9229, 9333];
 const POLL_INTERVAL_MS = 3500;
 const IDLE_POLL_INTERVAL_MS = 500;
 const POST_INJECT_VERIFY_MS = 8000;
 const PROC_SCAN_INTERVAL_MS = 300000;
+const LNK_BACKUP_FILE = path.join(ROOT_DIR, '.lnk-backups.json');
+const DEFAULT_CDP_PORT = 9222;
+const SHORTCUT_HEAL_COOLDOWN_MS = 5 * 60 * 1000;
 const API_TOKEN_FILE = path.join(ROOT_DIR, '.api-token');
 function loadOrCreateApiToken() {
   const readExisting = () => {
@@ -105,6 +108,7 @@ function parseArgs(argv) {
 
 let cachedProcPorts = [];
 let lastProcScanAt = 0;
+let lastSeenAntigravityProcRunning = false;
 
 function discoverRunningAntigravityPorts(force = false) {
   const now = Date.now();
@@ -116,19 +120,214 @@ function discoverRunningAntigravityPorts(force = false) {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
       encoding: 'utf8', timeout: 3500, windowsHide: true,
     }, (err, stdout) => {
-      if (err || !stdout) {
+      if (err) {
+        resolve(cachedProcPorts);
+        return;
+      }
+      const trimmed = String(stdout || '').trim();
+      lastSeenAntigravityProcRunning = trimmed.length > 0;
+      if (!trimmed) {
+        cachedProcPorts = [];
         resolve(cachedProcPorts);
         return;
       }
       const ports = new Set();
       const re = /--remote-debugging-port=(\d{2,5})/gi;
       let m;
-      while ((m = re.exec(stdout)) !== null) {
+      while ((m = re.exec(trimmed)) !== null) {
         const p = Number(m[1]);
         if (p > 0 && p < 65536) ports.add(p);
       }
       cachedProcPorts = Array.from(ports);
       resolve(cachedProcPorts);
+    });
+  });
+}
+
+// Windows 快捷方式更新后自愈（纯当前用户目录、Base64 UTF-8 防中文乱码、事件触发零空闲开销）
+const knownShortcutMtimes = new Map();
+let lastShortcutHealAt = 0;
+let shortcutHealRunning = false;
+let shortcutHealPending = false;
+
+function getUserShortcutRoots() {
+  if (process.platform !== 'win32') return [];
+  const home = os.homedir();
+  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+  const candidates = [
+    path.join(home, 'Desktop'),
+    path.join(home, 'OneDrive', 'Desktop'),
+    process.env.OneDrive ? path.join(process.env.OneDrive, 'Desktop') : '',
+    path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar'),
+  ].filter(Boolean);
+  return [...new Set(candidates)].filter((d) => { try { return fs.existsSync(d); } catch { return false; } });
+}
+
+function collectUserAntigravityLnks(maxDepth = 2) {
+  const found = new Set(Object.keys(readShortcutBackups()));
+  const walk = (dir, depth) => {
+    if (depth > maxDepth) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (depth < maxDepth) walk(full, depth + 1);
+      } else if (ent.isFile() && /antigravity.*\.lnk$/i.test(ent.name)) {
+        found.add(full);
+      }
+    }
+  };
+  for (const r of getUserShortcutRoots()) walk(r, 0);
+  return Array.from(found);
+}
+
+function readShortcutBackups() {
+  try {
+    if (!fs.existsSync(LNK_BACKUP_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(LNK_BACKUP_FILE, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function snapshotKnownShortcutMtimes() {
+  if (process.platform !== 'win32') return;
+  const lnks = collectUserAntigravityLnks(2);
+  for (const lnkPath of lnks) {
+    try {
+      const st = fs.statSync(lnkPath);
+      knownShortcutMtimes.set(lnkPath, st.mtimeMs);
+    } catch {
+      knownShortcutMtimes.delete(lnkPath);
+    }
+  }
+}
+
+function hasKnownShortcutChanged() {
+  if (process.platform !== 'win32') return false;
+  const lnks = collectUserAntigravityLnks(2);
+  for (const lnkPath of lnks) {
+    try {
+      const st = fs.statSync(lnkPath);
+      const prev = knownShortcutMtimes.get(lnkPath);
+      if (prev === undefined || Math.abs(st.mtimeMs - prev) > 500) {
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
+function maybeHealWindowsShortcuts(reason, force = false) {
+  if (process.platform !== 'win32') return Promise.resolve({ patched: [], failedShortcuts: [] });
+  const now = Date.now();
+  if (shortcutHealRunning) {
+    shortcutHealPending = true;
+    return Promise.resolve({ patched: [], failedShortcuts: [] });
+  }
+  if (!force && now - lastShortcutHealAt < SHORTCUT_HEAL_COOLDOWN_MS) return Promise.resolve({ patched: [], failedShortcuts: [] });
+  shortcutHealRunning = true;
+  shortcutHealPending = false;
+  const psScript = `
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$wsh = New-Object -ComObject WScript.Shell
+$roots = @([Environment]::GetFolderPath('Desktop'))
+if ($env:OneDrive) { $roots += Join-Path $env:OneDrive 'Desktop' }
+if ($env:USERPROFILE) { $roots += Join-Path $env:USERPROFILE 'OneDrive\\Desktop' }
+$roots += [Environment]::GetFolderPath('Programs')
+if ($env:APPDATA) { $roots += Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar' }
+$roots = @($roots | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
+$results = @()
+foreach ($r in $roots) {
+  Get-ChildItem -Path $r -Filter '*Antigravity*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+    try {
+      $ErrorActionPreference = 'Stop'
+      $sc = $wsh.CreateShortcut($_.FullName)
+      if ([string]$sc.TargetPath -match 'Antigravity.*\\.exe$') {
+        $origArgs = [string]$sc.Arguments
+        $hasPort = $origArgs -match '--remote-debugging-port='
+        $hasDataDir = $origArgs -match '--user-data-dir='
+        if (-not ($hasPort -and $hasDataDir)) {
+          $newArgs = $origArgs.Trim()
+          if (-not $hasPort) {
+            $newArgs = if ([string]::IsNullOrWhiteSpace($newArgs)) { "--remote-debugging-port=${DEFAULT_CDP_PORT}" } else { "$newArgs --remote-debugging-port=${DEFAULT_CDP_PORT}" }
+          }
+          if (-not $hasDataDir) {
+            $q = [char]34
+            $userDataDir = Join-Path $env:APPDATA 'Antigravity'
+            $newArgs = "$newArgs --user-data-dir=$q$userDataDir$q"
+          }
+          $sc.Arguments = $newArgs
+          $sc.Save()
+          $verify = $wsh.CreateShortcut($_.FullName)
+          $vArgs = [string]$verify.Arguments
+          if (($vArgs -match '--remote-debugging-port=') -and ($vArgs -match '--user-data-dir=')) {
+            $results += [PSCustomObject]@{ path = $_.FullName; action = 'patched'; origArgs = $origArgs }
+          } else {
+            $results += [PSCustomObject]@{ path = $_.FullName; action = 'failed'; origArgs = $origArgs }
+          }
+        }
+      }
+    } catch {
+      $results += [PSCustomObject]@{ path = $_.FullName; action = 'failed'; origArgs = '' }
+    }
+  }
+}
+$json = if ($results.Count -gt 0) { $results | ConvertTo-Json -Compress } else { '[]' }
+[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))
+`;
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+      encoding: 'utf8', timeout: 8000, windowsHide: true,
+    }, (err, stdout) => {
+      shortcutHealRunning = false;
+      const shouldRetryPending = shortcutHealPending;
+      shortcutHealPending = false;
+      if (!err) lastShortcutHealAt = Date.now();
+      const b64 = String(stdout || '').trim();
+      const psFailed = Boolean(err || !b64);
+      const finalize = (res) => {
+        if (!psFailed && !shouldRetryPending) snapshotKnownShortcutMtimes();
+        if (shouldRetryPending) {
+          setTimeout(() => { maybeHealWindowsShortcuts('pending_mtime', true).catch(() => {}); }, 250);
+        }
+        resolve(res);
+      };
+      if (psFailed) {
+        logDaemon('WARN', `shortcut auto-heal PowerShell failed (reason=${reason}): ${err ? String(err.message || err) : 'empty output'}`);
+        finalize({ patched: [], failedShortcuts: [], error: err ? String(err.message || err) : 'empty output' });
+        return;
+      }
+      try {
+        const jsonStr = Buffer.from(b64, 'base64').toString('utf8');
+        const parsed = JSON.parse(jsonStr);
+        const arr = Array.isArray(parsed) ? parsed : [parsed];
+        const backups = readShortcutBackups();
+        const patched = [];
+        const failedShortcuts = [];
+        for (const item of arr) {
+          if (!item || !item.path) continue;
+          if (item.action === 'failed') {
+            failedShortcuts.push(item.path);
+            continue;
+          }
+          if (!(item.path in backups)) backups[item.path] = String(item.origArgs || '');
+          patched.push(item.path);
+        }
+        if (failedShortcuts.length > 0) {
+          logDaemon('WARN', `shortcut auto-heal failed for ${failedShortcuts.length} shortcut(s): ${failedShortcuts.join(', ')}`);
+        }
+        if (patched.length > 0) {
+          fs.writeFileSync(LNK_BACKUP_FILE, JSON.stringify(backups, null, 2), 'utf8');
+          logDaemon('INFO', `auto-healed ${patched.length} Antigravity shortcut(s) [reason=${reason}]: ${patched.join(', ')}`);
+        }
+        finalize({ patched, failedShortcuts });
+      } catch {
+        finalize({ patched: [], failedShortcuts: [] });
+      }
     });
   });
 }
@@ -711,7 +910,27 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
                   sendRes(res, 400, '{"ok":false,"error":"invalid_json"}');
                   return;
                 }
-                const payloadStr = JSON.stringify(parsed, null, 2);
+                let existing = {};
+                try {
+                  if (fs.existsSync(prefsFile)) {
+                    const prev = JSON.parse(fs.readFileSync(prefsFile, 'utf8'));
+                    if (prev && typeof prev === 'object' && !Array.isArray(prev)) existing = prev;
+                  }
+                } catch {}
+                const merged = { ...existing };
+                const prevStTs = Number(existing.stateUpdatedAt) || 0;
+                const nextStTs = Number(parsed.stateUpdatedAt) || 0;
+                if (parsed.state && typeof parsed.state === 'object' && (nextStTs >= prevStTs || !existing.state)) {
+                  merged.state = parsed.state;
+                  merged.stateUpdatedAt = nextStTs || Date.now();
+                }
+                const prevCfgTs = Number(existing.settingsUpdatedAt) || 0;
+                const nextCfgTs = Number(parsed.settingsUpdatedAt) || 0;
+                if (parsed.settings && typeof parsed.settings === 'object' && (nextCfgTs >= prevCfgTs || !existing.settings)) {
+                  merged.settings = parsed.settings;
+                  merged.settingsUpdatedAt = nextCfgTs || Date.now();
+                }
+                const payloadStr = JSON.stringify(merged, null, 2);
                 const tmpFile = `${prefsFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
                 try {
                   fs.writeFileSync(tmpFile, payloadStr, 'utf8');
@@ -1061,47 +1280,107 @@ function isPidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-// 方案 A：校验 oldPid 对应的进程命令行确实为本框架的 daemon.mjs，防止 Windows PID 复用导致新守护静默自杀
-function isDaemonProcess(pid) {
-  if (!isPidAlive(pid)) return false;
+// 方案 A：校验 oldPid 对应的进程命令行确实为本框架的 daemon.mjs，区分 yes/no/unknown
+function queryDaemonProcessState(pid) {
+  if (!isPidAlive(pid)) return 'no';
   if (process.platform === 'win32') {
-    try {
-      const ps = `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" | Select-Object -ExpandProperty CommandLine`;
-      const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-        encoding: 'utf8', timeout: 2500, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      if (!out) return false;
-      return /daemon\.mjs/i.test(out);
-    } catch {
-      return true;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const ps = `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" | Select-Object -ExpandProperty CommandLine`;
+        const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+          encoding: 'utf8', timeout: 2500, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+        if (!out) continue;
+        return /daemon\.mjs/i.test(out) ? 'yes' : 'no';
+      } catch {}
     }
+    return 'unknown';
   }
   try {
     const cmdlinePath = `/proc/${pid}/cmdline`;
     if (fs.existsSync(cmdlinePath)) {
       const raw = fs.readFileSync(cmdlinePath, 'utf8').replace(/\0/g, ' ');
-      return /daemon\.mjs/i.test(raw);
+      return /daemon\.mjs/i.test(raw) ? 'yes' : 'no';
     }
   } catch {}
-  return true;
+  return 'unknown';
+}
+
+function probeLocalHealthPidSync() {
+  try {
+    const script = "fetch('http://127.0.0.1:18765/health',{signal:AbortSignal.timeout(800)}).then(r=>r.json()).then(j=>console.log(j.pid||'')).catch(()=>{})";
+    const out = execFileSync(process.execPath, ['-e', script], {
+      encoding: 'utf8', timeout: 1500, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    const p = Number(out);
+    return Number.isInteger(p) && p > 0 ? p : null;
+  } catch {
+    return null;
+  }
 }
 
 function acquirePidLock() {
-  try {
-    if (fs.existsSync(PID_FILE)) {
-      const oldPid = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
-      if (oldPid && oldPid !== process.pid) {
-        if (isDaemonProcess(oldPid)) {
-          logDaemon('WARN', `acquirePidLock: active daemon already running (pid=${oldPid}), exiting duplicate with code ${DUPLICATE_DAEMON_EXIT_CODE}`);
-          process.exit(DUPLICATE_DAEMON_EXIT_CODE);
-        } else {
-          logDaemon('INFO', `acquirePidLock: ignoring stale or reused pid=${oldPid}, taking over with pid=${process.pid}`);
+  const sleepLockMs = (ms) => {
+    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {}
+  };
+  let acquired = false;
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try {
+      const fd = fs.openSync(PID_FILE, 'wx');
+      try { fs.writeFileSync(fd, String(process.pid), 'utf8'); } finally { fs.closeSync(fd); }
+      const written = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+      if (written === process.pid) {
+        acquired = true;
+        break;
+      }
+      sleepLockMs(100);
+      continue;
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') {
+        logDaemon('ERROR', `acquirePidLock write failed: ${err?.message || err}`);
+        process.exit(DUPLICATE_DAEMON_EXIT_CODE);
+      }
+      let oldPid = null;
+      try {
+        const n = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+        if (Number.isInteger(n) && n > 0) oldPid = n;
+      } catch {}
+      if (!oldPid) {
+        try {
+          const st = fs.statSync(PID_FILE);
+          if (Date.now() - st.mtimeMs < 1500) {
+            sleepLockMs(150);
+            continue;
+          }
+        } catch {
+          sleepLockMs(100);
+          continue;
         }
       }
+      if (oldPid && oldPid !== process.pid) {
+        let state = queryDaemonProcessState(oldPid);
+        if (state === 'unknown') {
+          const healthPid = probeLocalHealthPidSync();
+          if (healthPid === oldPid) state = 'yes';
+        }
+        if (state === 'yes') {
+          logDaemon('WARN', `acquirePidLock: active daemon already running (pid=${oldPid}), exiting duplicate with code ${DUPLICATE_DAEMON_EXIT_CODE}`);
+          process.exit(DUPLICATE_DAEMON_EXIT_CODE);
+        }
+        if (state === 'unknown') {
+          logDaemon('WARN', `acquirePidLock: pid=${oldPid} is alive but command line/health unconfirmed (unknown), waiting conservatively`);
+          sleepLockMs(250);
+          continue;
+        }
+        logDaemon('INFO', `acquirePidLock: clearing stale or reused pid=${oldPid}, taking over with pid=${process.pid}`);
+      }
+      try { fs.unlinkSync(PID_FILE); } catch {}
     }
-    fs.writeFileSync(PID_FILE, String(process.pid), 'utf8');
-  } catch (err) {
-    logDaemon('ERROR', `acquirePidLock write failed: ${err?.message || err}`);
+  }
+  if (!acquired) {
+    logDaemon('ERROR', `acquirePidLock: failed to acquire lock before deadline, refusing unlocked start (code=${DUPLICATE_DAEMON_EXIT_CODE})`);
+    process.exit(DUPLICATE_DAEMON_EXIT_CODE);
   }
   const cleanup = () => {
     try {
@@ -1140,6 +1419,8 @@ async function runDaemon(extraPorts) {
 
   acquirePidLock();
   await startLocalStatsServer(18765, 3);
+  snapshotKnownShortcutMtimes();
+  maybeHealWindowsShortcuts('startup', true).catch(() => {});
   let cachedPayload = null;
   let tickRunning = false;
   let lastTickErr = '';
@@ -1163,6 +1444,11 @@ async function runDaemon(extraPorts) {
       }
       const hits = await discoverActiveTargets(extraPorts, false, heartbeatTick === 0);
       lastTargetCount = hits.length;
+      if (hits.length === 0 && lastSeenAntigravityProcRunning) {
+        maybeHealWindowsShortcuts('proc_no_cdp').catch(() => {});
+      } else if (heartbeatTick === 0 && hasKnownShortcutChanged()) {
+        maybeHealWindowsShortcuts('lnk_mtime_changed', true).catch(() => {});
+      }
       const aliveIds = new Set();
       heartbeatTick = (heartbeatTick + 1) % 10;
       const expectedLiveUrl = `http://127.0.0.1:${statsServerPort || 18765}/atk-live`;
