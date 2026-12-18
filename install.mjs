@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const INSTALL_DIR = path.join(os.homedir(), '.antigravity-theme-kit');
 const MANIFEST_FILE = path.join(INSTALL_DIR, '.kit-manifest.json');
 const PID_FILE = path.join(INSTALL_DIR, 'daemon.pid');
@@ -100,6 +100,30 @@ Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
   } catch {}
 }
 
+function isNodeProcessWindows(pid) {
+  if (process.platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    const out = execFileSync('tasklist.exe', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8', timeout: 2500, windowsHide: true,
+    }).trim();
+    return /"node\.exe"/i.test(out);
+  } catch {
+    return false;
+  }
+}
+
+function forceKillPid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try { process.kill(pid, 'SIGKILL'); } catch {}
+  if (process.platform === 'win32' && isPidAlive(pid)) {
+    try {
+      execFileSync('taskkill.exe', ['/F', '/PID', String(pid)], {
+        timeout: 3000, windowsHide: true, stdio: 'ignore',
+      });
+    } catch {}
+  }
+}
+
 function stopDaemon() {
   // 写入停止哨兵，防止看门狗在停止期间自动拉起新守护
   try {
@@ -108,7 +132,9 @@ function stopDaemon() {
   } catch {}
 
   const pid = readDaemonPid();
-  if (pid && isOurDaemonPid(pid)) {
+  const pidState = pid ? queryOurDaemonPidState(pid) : 'no';
+  const canKill = pid && (pidState === 'yes' || (pidState === 'unknown' && isNodeProcessWindows(pid)));
+  if (canKill) {
     try { process.kill(pid, 'SIGTERM'); } catch {}
     // 等待旧守护进程真正退出并释放本地 18765 端口，避免新进程回退随机端口导致底栏遥测失联显示「待机中」
     const deadline = Date.now() + 1800;
@@ -116,8 +142,8 @@ function stopDaemon() {
       sleepSync(60);
     }
     if (isPidAlive(pid)) {
-      try { process.kill(pid, 'SIGKILL'); } catch {}
-      sleepSync(120);
+      forceKillPid(pid);
+      sleepSync(180);
     }
   }
   stopWatchdogAndOrphansWindows();
@@ -276,11 +302,15 @@ function patchWindowsShortcuts() {
   const psScript = `
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $wsh = New-Object -ComObject WScript.Shell
-$roots = @([Environment]::GetFolderPath('Desktop'))
+$roots = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'))
 if ($env:OneDrive) { $roots += Join-Path $env:OneDrive 'Desktop' }
 if ($env:USERPROFILE) { $roots += Join-Path $env:USERPROFILE 'OneDrive\\Desktop' }
 $roots += [Environment]::GetFolderPath('Programs')
-if ($env:APPDATA) { $roots += Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar' }
+$roots += [Environment]::GetFolderPath('CommonPrograms')
+if ($env:APPDATA) {
+  $roots += Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'
+  $roots += Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\StartMenu'
+}
 $roots = @($roots | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
 $results = @()
 foreach ($r in $roots) {

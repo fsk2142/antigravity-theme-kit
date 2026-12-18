@@ -1,5 +1,5 @@
 /**
- * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.1.0)
+ * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.1.1)
  *
  * 职责：
  *   1. 管理多套可插拔主题（themes/<id>/theme.json + 可选 extras.css / extras.js）
@@ -14,7 +14,7 @@
   }
 
   const BUNDLE = window.__ATK_BUNDLE__;
-  const KIT_VERSION = String((BUNDLE && BUNDLE.version) || '1.1.0');
+  const KIT_VERSION = String((BUNDLE && BUNDLE.version) || '1.1.1');
   const atkApiHeaders = (extra = {}) => (BUNDLE && BUNDLE.apiToken ? { ...extra, 'X-ATK-Token': BUNDLE.apiToken } : extra);
   if (!BUNDLE || !Array.isArray(BUNDLE.themes)) return;
 
@@ -47,7 +47,7 @@
       composerBezel: 'rgba(26, 115, 232, 0.04)', composerBezelEdge: 'rgba(26, 115, 232, 0.09)', composerHighlight: 'rgba(255, 255, 255, 0.92)',
       border1: '#E2E8F0', border2: '#CBD5E1', border3: '#94A3B8', border4: '#64748B',
       text1: '#0F172A', text2: '#334155', text3: '#475569', text4: '#64748B', text5: '#94A3B8',
-      accent: '#1A73E8', accentDeep: '#1557B0', accentHover: '#1765CC', accentLink: '#1A73E8',
+      accent: '#1A73E8', accentFg: '#FFFFFF', accentDeep: '#1557B0', accentHover: '#1765CC', accentLink: '#1A73E8',
       accentSoft: 'rgba(26, 115, 232, 0.10)', accentSoftAlpha: 'rgba(26, 115, 232, 0.14)',
       scrollbar: 'rgba(26, 115, 232, 0.28)', codeInline: '#F1F5F9', codeBlock: '#F8FAFC', codeBanner: '#F1F5F9',
       gold: '#D97706', chartCache: '#1A73E8', chartUncached: '#3B82F6', chartOutput: '#0D9488',
@@ -61,7 +61,7 @@
       composerBezel: 'rgba(76, 139, 245, 0.06)', composerBezelEdge: 'rgba(138, 180, 248, 0.10)', composerHighlight: 'rgba(255, 255, 255, 0.05)',
       border1: '#232B3D', border2: '#2E3850', border3: '#3E4B68', border4: '#526284',
       text1: '#F1F5F9', text2: '#CBD5E1', text3: '#94A3B8', text4: '#7C8BA1', text5: '#64748B',
-      accent: '#2F6CE0', accentDeep: '#2563EB', accentHover: '#2459C7', accentLink: '#8AB4F8',
+      accent: '#2F6CE0', accentFg: '#FFFFFF', accentDeep: '#2563EB', accentHover: '#2459C7', accentLink: '#8AB4F8',
       accentSoft: 'rgba(76, 139, 245, 0.18)', accentSoftAlpha: 'rgba(76, 139, 245, 0.22)',
       scrollbar: 'rgba(138, 180, 248, 0.34)', codeInline: '#1E2638', codeBlock: '#131824', codeBanner: '#1A2130',
       gold: '#F5B841', chartCache: '#4C8BF5', chartUncached: '#60A5FA', chartOutput: '#2DD4BF',
@@ -99,6 +99,8 @@
     holidayAutoYield: true,  // 兼容官方节日特效（检测到官方节日特效时自动避让本插件飘落层）
     completionSound: false,  // 生成完成双音提示音
     lowSpecMode: false,      // 低配流畅模式（降帧减粒子、关闭毛玻璃与装饰脉冲）
+    autoRelaunchOnUpgrade: true, // 反重力升级后无 CDP 时自动带参重启恢复主题
+    nativeChinese: true,     // 零闪屏实时启用 Antigravity 2.41+ 官方内置 zh-CN.json 中文界面（免改 app.asar、免重载）
     ambientTheme: 'follow',  // 独立氛围粒子槽位：'follow' | 'none' | 'native' | themeId
     stageDecorTheme: 'follow', // 独立舞台与输入框装饰槽位：'follow' | 'none' | 'native' | themeId
     iconTheme: 'follow',     // 独立图标槽位：'follow' | 'none' | 'native' | themeId
@@ -179,12 +181,6 @@
     return out;
   };
 
-  const FEATURE_GROUPS = [
-    { id: 'fx', title: '核心视觉动效' },
-    { id: 'info', title: '信息与用量展示' },
-    { id: 'compat', title: '兼容与声音' },
-  ];
-
   const FEATURE_META = [
     // 一、核心视觉动效
     { key: 'ambientFx', group: 'fx', label: '全屏氛围飘落动效', attr: 'data-atk-ambient-fx' },
@@ -203,6 +199,8 @@
     { key: 'holidayAutoYield', group: 'compat', label: '节日特效自动避让', attr: 'data-atk-holiday-yield' },
     { key: 'completionSound', group: 'compat', label: '生成完成提示音', attr: 'data-atk-sound' },
     { key: 'lowSpecMode', group: 'compat', label: '低配流畅模式（降帧省电）', attr: 'data-atk-low-spec' },
+    { key: 'autoRelaunchOnUpgrade', group: 'compat', label: '升级后自动带参重启（防主题丢失）', attr: 'data-atk-auto-relaunch' },
+    { key: 'nativeChinese', group: 'compat', label: '官方内置中文汉化（2.41+ 零闪屏）', attr: 'data-atk-native-zh' },
   ];
 
   let disposed = false;
@@ -359,6 +357,258 @@
     return _cachedSettings;
   };
 
+  // 零闪屏官方内置中文实时译者：直接读取当前 Antigravity 自身提供的 /i18n/en.json 与 /i18n/zh-CN.json，
+  // 在不触发任何 Page.reload() 的前提下原地替换 UI 文本与占位符，完全免闪屏、免手动点击、React 安全且支持随时无损还原英文。
+  let liveI18nDictPromise = null;
+  let liveI18nDict = null;
+  let liveI18nEnabled = false;
+  let liveI18nObs = null;
+  let liveI18nTimer = 0;
+  const liveI18nPending = new Set();
+  const liveI18nOrigText = new WeakMap();
+  const liveI18nOrigAttr = new WeakMap();
+  const liveI18nTouchedTexts = new Set();
+  const liveI18nTouchedEls = new Set();
+  const I18N_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'PRE', 'CODE', 'TEXTAREA', 'INPUT', 'CANVAS']);
+  const I18N_ATTRS = ['placeholder', 'title', 'aria-label'];
+
+  const resolveOfficialI18nUrls = () => {
+    let basePrefix = '';
+    let versionParam = '';
+    try {
+      const scripts = document.scripts || [];
+      for (let i = scripts.length - 1; i >= 0; i--) {
+        const src = scripts[i].getAttribute('src') || '';
+        if (!src.includes('/main.js')) continue;
+        const u = new URL(src, window.location.href);
+        if (!u.pathname.endsWith('/main.js')) continue;
+        const prefix = u.pathname.slice(0, -8);
+        basePrefix = u.origin === window.location.origin ? prefix : `${u.origin}${prefix}`;
+        versionParam = u.searchParams.get('v') || '';
+        break;
+      }
+    } catch {}
+    const q = versionParam ? `?v=${encodeURIComponent(versionParam)}` : '';
+    return {
+      enUrl: `${basePrefix}/i18n/en.json${q}`,
+      zhUrl: `${basePrefix}/i18n/zh-CN.json${q}`,
+    };
+  };
+
+  const loadOfficialI18nDict = () => {
+    if (liveI18nDict) return Promise.resolve(liveI18nDict);
+    if (liveI18nDictPromise) return liveI18nDictPromise;
+    if (typeof window.fetch !== 'function') return Promise.resolve(null);
+    const { enUrl, zhUrl } = resolveOfficialI18nUrls();
+    liveI18nDictPromise = Promise.all([
+      window.fetch(enUrl, { credentials: 'same-origin' }).then((r) => (r && r.ok ? r.json() : null)).catch(() => null),
+      window.fetch(zhUrl, { credentials: 'same-origin' }).then((r) => (r && r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([enJson, zhJson]) => {
+      if (!enJson || !zhJson || typeof enJson !== 'object' || typeof zhJson !== 'object') {
+        liveI18nDictPromise = null;
+        return null;
+      }
+      const exact = new Map();
+      for (const [k, ev] of Object.entries(enJson)) {
+        const en = ev && typeof ev.message === 'string' ? ev.message.trim() : '';
+        const zv = zhJson[k];
+        const zh = zv && typeof zv.message === 'string' ? zv.message.trim() : '';
+        if (!en || !zh || en === zh) continue;
+        if (/\$[A-Z0-9_]+\$/.test(en)) continue;
+        if (!exact.has(en)) exact.set(en, zh);
+      }
+      liveI18nDict = exact.size > 0 ? exact : null;
+      return liveI18nDict;
+    }).catch(() => {
+      liveI18nDictPromise = null;
+      return null;
+    });
+    return liveI18nDictPromise;
+  };
+
+  const I18N_SKIP_ANCESTOR_SEL = '[data-atk-owned="1"], [data-ag-no-i18n="1"], [contenteditable="true"], pre, code, svg, .prose, .markdown-body, [data-message-content]';
+
+  const isI18nSkippedElement = (el) => {
+    if (!el || el.nodeType !== 1) return true;
+    if (I18N_SKIP_TAGS.has(el.tagName)) return true;
+    if (el.closest && el.closest(I18N_SKIP_ANCESTOR_SEL)) {
+      return true;
+    }
+    return false;
+  };
+
+  const translateTextNode = (node, dict) => {
+    if (!node || node.nodeType !== 3) return;
+    const parent = node.parentElement;
+    if (!parent || isI18nSkippedElement(parent)) return;
+    const raw = node.nodeValue || '';
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 180) return;
+    const zh = dict.get(trimmed);
+    if (!zh || zh === trimmed) return;
+    // 每次命中新英文原文时刷新原始备份，防止 React 复用同一 Text 节点后关闭汉化还原出旧文案
+    liveI18nOrigText.set(node, raw);
+    liveI18nTouchedTexts.add(node);
+    const nextVal = raw.replace(trimmed, () => zh);
+    if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
+  };
+
+  const translateElementAttrs = (el, dict) => {
+    if (!el || el.nodeType !== 1) return;
+    if (el.closest && el.closest('[data-atk-owned="1"], [data-ag-no-i18n="1"], pre, code, svg, .prose, .markdown-body, [data-message-content]')) return;
+    for (const attr of I18N_ATTRS) {
+      if (!el.hasAttribute(attr)) continue;
+      const val = el.getAttribute(attr) || '';
+      const trimmed = val.trim();
+      if (!trimmed || trimmed.length > 180) continue;
+      const zh = dict.get(trimmed);
+      if (!zh || zh === trimmed) continue;
+      let rec = liveI18nOrigAttr.get(el);
+      if (!rec) {
+        rec = {};
+        liveI18nOrigAttr.set(el, rec);
+        liveI18nTouchedEls.add(el);
+      }
+      rec[attr] = val;
+      const nextVal = val.replace(trimmed, () => zh);
+      if (val !== nextVal) el.setAttribute(attr, nextVal);
+    }
+  };
+
+  const translateSubtree = (root, dict) => {
+    if (!root || !dict) return;
+    if (root.nodeType === 3) {
+      translateTextNode(root, dict);
+      return;
+    }
+    if (root.nodeType !== 1) return;
+    if (root.closest && root.closest('[data-atk-owned="1"], [data-ag-no-i18n="1"], pre, code, svg, .prose, .markdown-body, [data-message-content]')) return;
+    translateElementAttrs(root, dict);
+    if (root.querySelectorAll) {
+      root.querySelectorAll('[placeholder], [title], [aria-label]').forEach((el) => translateElementAttrs(el, dict));
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let cur = walker.nextNode();
+    while (cur) {
+      translateTextNode(cur, dict);
+      cur = walker.nextNode();
+    }
+  };
+
+  const pruneDetachedI18nNodes = () => {
+    if (liveI18nTouchedTexts.size > 400) {
+      for (const n of liveI18nTouchedTexts) {
+        if (!n.isConnected) {
+          liveI18nTouchedTexts.delete(n);
+          liveI18nOrigText.delete(n);
+        }
+      }
+    }
+    if (liveI18nTouchedEls.size > 400) {
+      for (const el of liveI18nTouchedEls) {
+        if (!el.isConnected) {
+          liveI18nTouchedEls.delete(el);
+          liveI18nOrigAttr.delete(el);
+        }
+      }
+    }
+  };
+
+  const flushLiveI18nQueue = () => {
+    liveI18nTimer = 0;
+    if (!liveI18nEnabled || !liveI18nDict || disposed) {
+      liveI18nPending.clear();
+      return;
+    }
+    const batch = Array.from(liveI18nPending);
+    liveI18nPending.clear();
+    for (const n of batch) {
+      if (n && n.isConnected) translateSubtree(n, liveI18nDict);
+    }
+    pruneDetachedI18nNodes();
+  };
+
+  const scheduleLiveI18nNode = (node) => {
+    if (!liveI18nEnabled || !liveI18nDict || !node) return;
+    liveI18nPending.add(node);
+    if (!liveI18nTimer) {
+      liveI18nTimer = setTimeout(flushLiveI18nQueue, 36);
+    }
+  };
+
+  const stopLiveI18n = (restoreEnglish = true) => {
+    liveI18nEnabled = false;
+    if (liveI18nTimer) { clearTimeout(liveI18nTimer); liveI18nTimer = 0; }
+    liveI18nPending.clear();
+    if (liveI18nObs) {
+      try { liveI18nObs.disconnect(); } catch {}
+      liveI18nObs = null;
+    }
+    if (restoreEnglish) {
+      for (const node of liveI18nTouchedTexts) {
+        const orig = liveI18nOrigText.get(node);
+        if (orig !== undefined && node.isConnected && node.nodeValue !== orig) {
+          try { node.nodeValue = orig; } catch {}
+        }
+        liveI18nOrigText.delete(node);
+      }
+      liveI18nTouchedTexts.clear();
+      for (const el of liveI18nTouchedEls) {
+        const rec = liveI18nOrigAttr.get(el);
+        if (rec && el.isConnected) {
+          for (const [attr, orig] of Object.entries(rec)) {
+            try { el.setAttribute(attr, orig); } catch {}
+          }
+        }
+        liveI18nOrigAttr.delete(el);
+      }
+      liveI18nTouchedEls.clear();
+    }
+  };
+
+  const startLiveI18n = () => {
+    if (disposed) return;
+    if (liveI18nEnabled && liveI18nObs && liveI18nDict) return;
+    liveI18nEnabled = true;
+    loadOfficialI18nDict().then((dict) => {
+      if (!dict || !liveI18nEnabled || disposed) return;
+      if (document.body) translateSubtree(document.body, dict);
+      if (!liveI18nObs && document.body) {
+        liveI18nObs = new MutationObserver((muts) => {
+          if (!liveI18nEnabled || !liveI18nDict) return;
+          for (const m of muts) {
+            if (m.type === 'characterData') {
+              scheduleLiveI18nNode(m.target);
+            } else if (m.type === 'attributes') {
+              translateElementAttrs(m.target, liveI18nDict);
+            } else if (m.type === 'childList') {
+              m.addedNodes.forEach((n) => {
+                if (n.nodeType === 1 || n.nodeType === 3) scheduleLiveI18nNode(n);
+              });
+            }
+          }
+        });
+        liveI18nObs.observe(document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: I18N_ATTRS,
+        });
+      }
+    });
+  };
+
+  const syncNativeChineseLocale = (cfg) => {
+    const wantZh = Boolean(cfg && cfg.nativeChinese);
+    lsSet('atk-native-i18n', wantZh ? 'zh-CN' : 'en');
+    if (wantZh) {
+      startLiveI18n();
+    } else {
+      stopLiveI18n(true);
+    }
+  };
+
   const writeSettings = (next, fromHydrate = false, updatedAt = 0) => {
     _cachedSettings = sanitizeSettings(next);
     const raw = JSON.stringify(_cachedSettings);
@@ -370,6 +620,7 @@
       userMutatedSettings = true;
       pushPrefsToDaemon();
     }
+    syncNativeChineseLocale(_cachedSettings);
   };
 
   const markNode = (el) => {
@@ -582,6 +833,7 @@
     const v = (name, val) => (val != null && val !== '' ? `  ${name}: ${val};` : '');
     return [
       v('--atk-accent', p.accent),
+      v('--atk-accent-fg', p.accentFg || '#FFFFFF'),
       v('--atk-accent-deep', p.accentDeep),
       v('--atk-accent-hover', p.accentHover),
       v('--atk-accent-link', p.accentLink || p.accent),
@@ -666,10 +918,11 @@ ${tokenLines}
   --bg-layer-3: var(--atk-bg3);
   --bg-layer-4: var(--atk-bg4);
 
-  /* 映射 Antigravity 原生核心变量 */
+  /* 映射 Antigravity 原生核心变量（含 2.41+ shell-canvas / focus-ring / bg-selection / sdk-* 审查卡片变量） */
   --background: var(--atk-bg0) !important;
   --body-background: var(--atk-bg0) !important;
   --content: var(--atk-bg0) !important;
+  --shell-canvas: var(--atk-bg0) !important;
   --foreground: var(--atk-text1) !important;
   --vscode-editor-background: var(--atk-bg0) !important;
   --vscode-foreground: var(--atk-text1) !important;
@@ -695,12 +948,21 @@ ${tokenLines}
   --muted-foreground: var(--atk-text4) !important;
   --placeholder: var(--atk-text5) !important;
   --primary: var(--atk-accent) !important;
-  --primary-foreground: #FFFFFF !important;
+  --primary-foreground: var(--atk-accent-fg, #FFFFFF) !important;
   --accent: var(--atk-accent) !important;
   --cta: var(--atk-accent) !important;
-  --cta-foreground: #FFFFFF !important;
+  --cta-foreground: var(--atk-accent-fg, #FFFFFF) !important;
   --link: var(--atk-accent-link) !important;
   --color-link: var(--atk-accent-link) !important;
+  --focus-ring-color: color-mix(in srgb, var(--atk-accent) 26%, transparent) !important;
+  --bg-selection: color-mix(in srgb, var(--atk-accent) 24%, transparent) !important;
+  --sdk-background-base: var(--atk-bg0) !important;
+  --sdk-background-primary: var(--atk-card) !important;
+  --sdk-background-secondary: var(--atk-bg2) !important;
+  --sdk-color-surface: var(--atk-card) !important;
+  --sdk-color-surface-alt: var(--atk-bg2) !important;
+  --sdk-border-color: var(--atk-border1) !important;
+  --sdk-color-text-muted: var(--atk-text4) !important;
   --onyx-frame: var(--atk-bg3) !important;
   --onyx-well: var(--atk-bg2) !important;
   --onyx-raised: var(--atk-card) !important;
@@ -841,7 +1103,7 @@ ${tokenLines}
               const _sl = getResolvedSlotIds(readState(), _cfg);
               if (k === 'ambientFx') return Boolean(_cfg.ambientFx) && _sl.ambientId !== 'none';
               if (k === 'eqDock') return Boolean(_cfg.eqDock) && _sl.stageDecorId !== 'none';
-              if (k === 'playStopBtn' || k === 'playBtnPulse' || k === 'vinylIcon') return Boolean(_cfg[k]) && _sl.iconId !== 'none';
+              if (k === 'playStopBtn' || k === 'playBtnPulse' || k === 'workspaceVinyl' || k === 'sidebarEq') return Boolean(_cfg[k]) && _sl.iconId !== 'none';
               return Boolean(_cfg[k]);
             },
             getAmbientDensity: () => clampStep(readSettings().ambientDensity, 0.5, 5.0, 0.5, 2.5),
@@ -1401,13 +1663,27 @@ ${tokenLines}
   // ==========================================================================
   // 右下角快捷控制胶囊 + 实时速度遥测胶囊 + 细粒度功能开关弹层
   // ==========================================================================
-  // 将主题选择（全部已安装皮肤 + 4 态极性 + 9 项细粒度功能开关 + 律动统计入口）直接嵌进 Antigravity 系统设置页
-  const openGroupState = { fx: true, info: true, compat: true };
+  // 将主题选择与 6 组扁平折叠卡片（对标 DSH 设置页）直接嵌进 Antigravity 系统设置页
+  const openGroupState = { palette: true, ambient: false, stage: false, icons: false, stats: false, compat: false };
   const SLOT_SELECT_SPECS = [
     { key: 'ambientTheme', label: '氛围粒子' },
     { key: 'stageDecorTheme', label: '舞台与边角' },
     { key: 'iconTheme', label: '主题图标' },
   ];
+  const GROUP_MASTER_KEYS = {
+    ambient: ['ambientFx'],
+    stage: ['eqDock', 'composerDecor'],
+    icons: ['sidebarEq', 'workspaceVinyl', 'playStopBtn'],
+    stats: ['liveMetricsPill', 'rhythmStats'],
+  };
+  const CARD_ICONS = {
+    palette: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.6a7.4 7.4 0 1 0 0 14.8c1.1 0 1.8-.65 1.8-1.5 0-.45-.18-.85-.4-1.18-.2-.3-.12-.82.38-.82h1.62a4 4 0 0 0 4-4C17.4 5.8 14.1 2.6 10 2.6Z"/><circle cx="6.7" cy="8.8" r="0.95" fill="currentColor" stroke="none"/><circle cx="9.6" cy="6.4" r="0.95" fill="currentColor" stroke="none"/><circle cx="13.1" cy="7.4" r="0.95" fill="currentColor" stroke="none"/></svg>',
+    ambient: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v2.2M10 14.8V17M3 10h2.2M14.8 10H17M5.2 5.2l1.6 1.6M13.2 13.2l1.6 1.6M14.8 5.2l-1.6 1.6M6.8 13.2l-1.6 1.6"/><circle cx="10" cy="10" r="2.4"/></svg>',
+    stage: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.8" y="4.2" width="14.4" height="11.6" rx="2.6"/><path d="M6 8.5h8M6 11.8h5.2"/></svg>',
+    icons: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="3.2" width="5.4" height="5.4" rx="1.4"/><rect x="11.4" y="3.2" width="5.4" height="5.4" rx="1.4"/><rect x="3.2" y="11.4" width="5.4" height="5.4" rx="1.4"/><rect x="11.4" y="11.4" width="5.4" height="5.4" rx="1.4"/></svg>',
+    stats: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 15.8h13.6M5.2 12.6l3.2-3.4 2.8 2.4 3.8-4.8"/></svg>',
+    compat: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"/></svg>',
+  };
 
   const ensureSettingsPanel = (force = true) => {
     if (disposed || !IS_TOP_WINDOW) return;
@@ -1421,7 +1697,7 @@ ${tokenLines}
 
     const buildSlotOptionsHtml = (selectedVal) => {
       const opts = [
-        { v: 'follow', l: '跟随主主题' },
+        { v: 'follow', l: '跟随配色' },
         { v: 'native', l: ATK_NATIVE_THEME_META.name },
         ...BUNDLE.themes.map((t) => ({ v: t.id, l: t.name })),
       ];
@@ -1433,21 +1709,24 @@ ${tokenLines}
       const cfg = readSettings();
       const activeTheme = findThemeById(st.themeId);
       const isNative = st.themeId === 'native' || !activeTheme;
+      const activeId = isNative ? 'native' : activeTheme.id;
       const slots = getResolvedSlotIds(st, cfg);
-      const iconMeta = getThemeMetaById(slots.iconId);
       const activeLabel = isNative ? ATK_NATIVE_THEME_META.name : activeTheme.name;
-      const verEl = pEl.querySelector('.atk-sp-ver');
-      if (verEl) verEl.textContent = `${activeLabel} · v${KIT_VERSION}`;
-      const iconEl = pEl.querySelector('[data-atk-sp-icon="1"]');
-      if (iconEl) iconEl.innerHTML = (iconMeta && iconMeta.iconSvg) ? iconMeta.iconSvg : PALETTE_ICON_SVG;
+      const depthVal = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
+
+      const verEl = pEl.querySelector('[data-atk-sp-status="1"]');
+      if (verEl) verEl.textContent = `${activeLabel} · ${Math.round(depthVal * 100)}%`;
+
+      pEl.querySelectorAll('[data-atk-pick-theme]').forEach((b) => {
+        const on = b.getAttribute('data-atk-pick-theme') === activeId;
+        b.setAttribute('data-active', on ? '1' : '0');
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
 
       pEl.querySelectorAll('[data-atk-pick-mode]').forEach((b) => {
         b.setAttribute('data-active', st.mode === b.getAttribute('data-atk-pick-mode') ? '1' : '0');
       });
 
-      const depthVal = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
-      const depthRow = pEl.querySelector('[data-atk-depth-row="1"]');
-      if (depthRow) depthRow.classList.remove('atk-is-disabled');
       const depthInp = pEl.querySelector('[data-atk-depth-range="1"]');
       if (depthInp) {
         const sv = String(depthVal);
@@ -1461,7 +1740,7 @@ ${tokenLines}
         sb.disabled = (dir < 0 ? depthVal <= 0.2 + 1e-6 : depthVal >= 1.5 - 1e-6);
       });
 
-      const contrastVal = (cfg.contrast === 'strong' || detectNativeStrongContrast()) ? 'strong' : 'default';
+      const contrastVal = cfg.contrast === 'strong' ? 'strong' : 'default';
       pEl.querySelectorAll('[data-atk-contrast-btn]').forEach((b) => {
         b.setAttribute('data-active', b.getAttribute('data-atk-contrast-btn') === contrastVal ? '1' : '0');
       });
@@ -1475,8 +1754,7 @@ ${tokenLines}
       }
       const resetSlotsBtn = pEl.querySelector('[data-atk-reset-slots="1"]');
       if (resetSlotsBtn) {
-        resetSlotsBtn.setAttribute('data-active', hasCustomSlot ? '1' : '0');
-        resetSlotsBtn.disabled = !hasCustomSlot;
+        resetSlotsBtn.style.display = hasCustomSlot ? '' : 'none';
       }
 
       const isPaletteOnly = FX_TOP_KEYS.every((k) => !cfg[k]);
@@ -1485,6 +1763,14 @@ ${tokenLines}
         const mode = b.getAttribute('data-atk-preset');
         b.setAttribute('data-active', (mode === 'palette' ? isPaletteOnly : isFullFx) ? '1' : '0');
       });
+
+      pEl.querySelectorAll('[data-atk-group-master]').forEach((sw) => {
+        const gid = sw.getAttribute('data-atk-group-master');
+        const keys = GROUP_MASTER_KEYS[gid] || [];
+        const anyOn = keys.some((k) => Boolean(cfg[k]));
+        sw.setAttribute('aria-checked', anyOn ? 'true' : 'false');
+      });
+
       pEl.querySelectorAll('[data-atk-feat]').forEach((b) => {
         const k = b.getAttribute('data-atk-feat');
         const parentKey = b.getAttribute('data-atk-parent');
@@ -1503,7 +1789,7 @@ ${tokenLines}
       });
 
       const ambientActive = Boolean(cfg.ambientFx) && slots.ambientId !== 'none';
-      const slidersWrap = pEl.querySelector('.atk-sp-sliders');
+      const slidersWrap = pEl.querySelector('.atk-sp-slider-list');
       if (slidersWrap) slidersWrap.classList.toggle('atk-is-disabled', !ambientActive);
       for (const sp of SLIDER_SPECS) {
         const curV = clampStep(cfg[sp.key], sp.min, sp.max, sp.step, sp.def);
@@ -1523,7 +1809,7 @@ ${tokenLines}
 
       pEl.querySelectorAll('[data-atk-group-card]').forEach((card) => {
         const gid = card.getAttribute('data-atk-group-card');
-        const isOpen = openGroupState[gid] !== false;
+        const isOpen = openGroupState[gid] === true;
         card.setAttribute('data-open', isOpen ? '1' : '0');
         const toggle = card.querySelector('[data-atk-group-toggle]');
         if (toggle) toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
@@ -1533,6 +1819,13 @@ ${tokenLines}
           try { bodyWrap.inert = !isOpen; } catch {}
         }
       });
+
+      const stageSubEl = pEl.querySelector('[data-atk-group-card="stage"] .atk-sp-card-sub');
+      if (stageSubEl) {
+        stageSubEl.textContent = slots.stageDecorId === 'native'
+          ? '原生反重力无自带舞台，请在右侧下拉选择 5 套主题之一混搭'
+          : '高清 Canvas 离屏绘制贴弧顶沿与边角场景，流式工作态自动平滑交叉淡入淡出';
+      }
 
       const statsBtn = pEl.querySelector('[data-atk-open-stats="1"]');
       if (statsBtn) statsBtn.style.display = cfg.rhythmStats ? '' : 'none';
@@ -1553,13 +1846,16 @@ ${tokenLines}
     const cfg = readSettings();
     const activeTheme = findThemeById(st.themeId);
     const isNative = st.themeId === 'native' || !activeTheme;
+    const activeId = isNative ? 'native' : activeTheme.id;
     const slots = getResolvedSlotIds(st, cfg);
-    const iconMeta = getThemeMetaById(slots.iconId);
     const activeLabel = isNative ? ATK_NATIVE_THEME_META.name : activeTheme.name;
     const isPaletteOnly = FX_TOP_KEYS.every((k) => !cfg[k]);
     const isFullFx = FX_TOP_KEYS.every((k) => Boolean(cfg[k]));
     const depthVal = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
-    const contrastVal = (cfg.contrast === 'strong' || detectNativeStrongContrast()) ? 'strong' : 'default';
+    const contrastVal = cfg.contrast === 'strong' ? 'strong' : 'default';
+    const hasCustomSlot = SLOT_SELECT_SPECS.some((sp) => (cfg[sp.key] || 'follow') !== 'follow');
+
+    const chevronSvg = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><path d="M6 3.5 L10.5 8 L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     const modeBtns = [
       { k: 'light', l: '浅色' }, { k: 'dark', l: '暗色' }, { k: 'auto', l: '跟随系统' },
@@ -1573,25 +1869,38 @@ ${tokenLines}
       `<button type="button" class="atk-qp-mode-btn" data-atk-contrast-btn="${c.k}" data-active="${contrastVal === c.k ? '1' : '0'}">${c.l}</button>`
     ).join('');
 
-    const slotsHtml = SLOT_SELECT_SPECS.map((sp) => {
-      const curSlot = cfg[sp.key] || 'follow';
+    const allThemes = [...BUNDLE.themes, ATK_NATIVE_THEME_META];
+    const themeCardsHtml = allThemes.map((t) => {
+      const isOn = activeId === t.id;
+      const iconHtml = t.iconSvg || PALETTE_ICON_SVG;
+      const descText = t.description || '';
       return `
-        <label class="atk-sp-slot-item">
-          <span class="atk-sp-slot-label">${sp.label}</span>
-          <select class="atk-sp-slot-select" data-atk-slot-select="${sp.key}" aria-label="${sp.label}">${buildSlotOptionsHtml(curSlot)}</select>
-        </label>
+        <button type="button" class="atk-sp-theme-card" data-atk-pick-theme="${esc(t.id)}" data-active="${isOn ? '1' : '0'}" aria-pressed="${isOn ? 'true' : 'false'}" title="${esc(t.name + (descText ? '：' + descText : ''))}">
+          <span class="atk-sp-theme-ico">${iconHtml}</span>
+          <span class="atk-sp-theme-meta">
+            <span class="atk-sp-theme-name">${esc(t.name)}</span>
+            <span class="atk-sp-theme-desc">${esc(descText)}</span>
+          </span>
+        </button>
       `;
     }).join('');
 
+    const sliderLabels = {
+      ambientDensity: '氛围粒子密度',
+      ambientScale: '氛围粒子大小',
+      ambientSpeed: '氛围飘落速度',
+      ambientOpacity: '氛围粒子深浅',
+    };
     const slidersHtml = SLIDER_SPECS.map((sp) => {
       const curV = clampStep(cfg[sp.key], sp.min, sp.max, sp.step, sp.def);
+      const lbl = sliderLabels[sp.key] || sp.label;
       return `
-        <div class="atk-sp-slider-item">
-          <span>${sp.label}</span>
+        <div class="atk-sp-row-item">
+          <span class="atk-sp-row-label">${lbl}</span>
           <div class="atk-sp-range-wrap">
-            <button type="button" class="atk-sp-step-btn" data-atk-step-key="${sp.key}" data-atk-step-dir="-1" aria-label="减小${sp.label}">−</button>
-            <input type="range" class="atk-sp-range" data-atk-range="${sp.key}" min="${sp.min}" max="${sp.max}" step="${sp.step}" value="${curV}" aria-label="${sp.label}" />
-            <button type="button" class="atk-sp-step-btn" data-atk-step-key="${sp.key}" data-atk-step-dir="1" aria-label="增大${sp.label}">+</button>
+            <button type="button" class="atk-sp-step-btn" data-atk-step-key="${sp.key}" data-atk-step-dir="-1" aria-label="减小${lbl}">−</button>
+            <input type="range" class="atk-sp-range" data-atk-range="${sp.key}" min="${sp.min}" max="${sp.max}" step="${sp.step}" value="${curV}" aria-label="${lbl}" />
+            <button type="button" class="atk-sp-step-btn" data-atk-step-key="${sp.key}" data-atk-step-dir="1" aria-label="增大${lbl}">+</button>
             <span class="atk-sp-range-val" data-atk-range-val="${sp.key}">${sp.fmt(curV)}</span>
           </div>
         </div>
@@ -1613,82 +1922,139 @@ ${tokenLines}
       return `<div class="atk-qp-sub-group${cfg[parentKey] ? '' : ' atk-is-disabled'}" data-atk-sub-group="${parentKey}">${rows}</div>`;
     };
 
-    const chevronSvg = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="M6 3.5 L10.5 8 L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const renderFeatCells = (keys) => keys.map((k) => {
+      const f = FEATURE_META.find((m) => m.key === k);
+      if (!f) return '';
+      const subHtml = renderSubControls(f.key);
+      const cls = subHtml ? 'atk-qp-cell atk-qp-cell-has-sub' : 'atk-qp-cell';
+      return `<div class="${cls}"><div class="atk-qp-row"><span>${f.label}</span><button type="button" class="atk-qp-switch" data-atk-feat="${f.key}" role="switch" aria-checked="${cfg[f.key] ? 'true' : 'false'}" aria-label="${f.label}"></button></div>${subHtml}</div>`;
+    }).join('');
 
-    const switchesHtml = FEATURE_GROUPS.map((grp) => {
-      const items = FEATURE_META.filter((f) => f.group === grp.id);
-      if (items.length === 0) return '';
-      const isOpen = openGroupState[grp.id] !== false;
-      const bodyId = `atk-sp-grp-body-${grp.id}`;
-      const headExtra = grp.id === 'fx'
-        ? `<div class="atk-sp-preset-bar"><button type="button" class="atk-sp-preset-btn" data-atk-preset="palette" data-active="${isPaletteOnly ? '1' : '0'}">仅留配色</button><button type="button" class="atk-sp-preset-btn" data-atk-preset="full" data-active="${isFullFx ? '1' : '0'}">恢复动效</button></div>`
-        : '';
-      const cellsHtml = items.map((f) => {
-        const subHtml = renderSubControls(f.key);
-        const cls = subHtml ? 'atk-qp-cell atk-qp-cell-has-sub' : 'atk-qp-cell';
-        return `<div class="${cls}"><div class="atk-qp-row"><span>${f.label}</span><button type="button" class="atk-qp-switch" data-atk-feat="${f.key}" role="switch" aria-checked="${cfg[f.key] ? 'true' : 'false'}" aria-label="${f.label}"></button></div>${subHtml}</div>`;
-      }).join('');
+    const renderCard = ({ id, icon, title, subtitle, rightHtml, bodyHtml }) => {
+      const isOpen = openGroupState[id] === true;
+      const bodyId = `atk-sp-grp-body-${id}`;
       return `
-        <div class="atk-sp-group-card" data-atk-group-card="${grp.id}" data-open="${isOpen ? '1' : '0'}">
-          <div class="atk-sp-group-hdr">
-            <button type="button" class="atk-sp-group-toggle" data-atk-group-toggle="${grp.id}" aria-expanded="${isOpen ? 'true' : 'false'}" aria-controls="${bodyId}">
-              <span class="atk-sp-chevron">${chevronSvg}</span>
-              <span>${grp.title}</span>
+        <div class="atk-sp-card" data-atk-group-card="${id}" data-open="${isOpen ? '1' : '0'}">
+          <div class="atk-sp-card-hdr">
+            <button type="button" class="atk-sp-card-toggle" data-atk-group-toggle="${id}" aria-expanded="${isOpen ? 'true' : 'false'}" aria-controls="${bodyId}">
+              <span class="atk-sp-card-icon">${icon}</span>
+              <span class="atk-sp-card-title-wrap">
+                <span class="atk-sp-card-title">${title}</span>
+                <span class="atk-sp-card-sub">${subtitle}</span>
+              </span>
             </button>
-            ${headExtra}
+            <div class="atk-sp-card-actions">
+              ${rightHtml || ''}
+              <button type="button" class="atk-sp-chevron-btn" data-atk-group-toggle="${id}" aria-label="展开或收起${title}"><span class="atk-sp-chevron">${chevronSvg}</span></button>
+            </div>
           </div>
           <div class="atk-sp-group-body-wrap" id="${bodyId}" role="region" aria-hidden="${isOpen ? 'false' : 'true'}"${isOpen ? '' : ' inert'}>
             <div class="atk-sp-group-body-inner">
-              <div class="atk-sp-group-grid">${cellsHtml}</div>
+              <div class="atk-sp-card-body">${bodyHtml}</div>
             </div>
           </div>
         </div>
       `;
-    }).join('');
+    };
 
-    const titleIcon = (iconMeta && iconMeta.iconSvg) ? iconMeta.iconSvg : PALETTE_ICON_SVG;
+    const renderInlineSlotSelect = (slotKey, ariaLabel) => `
+      <select class="atk-sp-slot-select atk-sp-slot-select-inline" data-atk-slot-select="${slotKey}" aria-label="${ariaLabel}">${buildSlotOptionsHtml(cfg[slotKey] || 'follow')}</select>
+    `;
+
+    const renderMasterSwitch = (gid, ariaLabel) => {
+      const anyOn = (GROUP_MASTER_KEYS[gid] || []).some((k) => Boolean(cfg[k]));
+      return `<button type="button" class="atk-qp-switch" data-atk-group-master="${gid}" role="switch" aria-checked="${anyOn ? 'true' : 'false'}" aria-label="${ariaLabel}"></button>`;
+    };
+
     const statsEntry = `<button type="button" class="atk-qp-stats-btn" data-atk-open-stats="1" style="${cfg.rhythmStats ? '' : 'display:none'}"><span style="display:inline-flex;align-items:center;gap:6px">${STATS_ICON_SVG}<span>打开用量统计看板（Ctrl+Shift+M）</span></span><span id="atk-sp-today" style="font-size:11px;opacity:.85;">查看 →</span></button>`;
 
-    panel.innerHTML = `
-      <div class="atk-sp-head">
-        <span class="atk-sp-title"><span class="atk-title-icon" data-atk-sp-icon="1">${titleIcon}</span><span>Theme Kit 主题与动效设置</span></span>
-        <span class="atk-sp-ver">${esc(activeLabel)} · v${esc(KIT_VERSION)}</span>
+    const card1Body = `
+      <div class="atk-sp-palette-toolbar">
+        <button type="button" class="atk-sp-preset-btn" data-atk-reset-slots="1" style="${hasCustomSlot ? '' : 'display:none'}">槽位恢复跟随</button>
+        <button type="button" class="atk-sp-preset-btn" data-atk-preset="palette" data-active="${isPaletteOnly ? '1' : '0'}">仅留配色</button>
+        <button type="button" class="atk-sp-preset-btn" data-atk-preset="full" data-active="${isFullFx ? '1' : '0'}">恢复动效</button>
       </div>
-      <div class="atk-sp-section">
-        <div class="atk-sp-section-head"><span>外观与配色调节</span></div>
-        <div class="atk-sp-section-body">
-          <div class="atk-sp-tune-row">
-            <span>当前主题明暗模式（皮肤请在上方「主题」栏点选）</span>
-            <div class="atk-qp-mode-grid">${modeBtns}</div>
+      <div class="atk-sp-theme-grid">${themeCardsHtml}</div>
+      <div class="atk-sp-row-list">
+        <div class="atk-sp-row-item">
+          <div class="atk-sp-row-info">
+            <span class="atk-sp-row-title">配色深浅</span>
+            <span class="atk-sp-row-desc">调低更趋近纯白/中性底色，调高增强主题色彩氛围与层次（默认 100%）</span>
           </div>
-          <div class="atk-sp-tune-row" data-atk-depth-row="1">
-            <span>配色深浅（浅白 ↔ 浓郁）</span>
-            <div class="atk-sp-range-wrap">
-              <button type="button" class="atk-sp-step-btn" data-atk-depth-step="-1" aria-label="减小配色深浅">−</button>
-              <input type="range" class="atk-sp-range" data-atk-depth-range="1" min="0.2" max="1.5" step="0.1" value="${depthVal}" aria-label="配色深浅" />
-              <button type="button" class="atk-sp-step-btn" data-atk-depth-step="1" aria-label="增大配色深浅">+</button>
-              <span class="atk-sp-range-val" data-atk-depth-val="1">${Math.round(depthVal * 100)}%</span>
-            </div>
-          </div>
-          <div class="atk-sp-tune-row">
-            <span>文字与边框对比度</span>
-            <div class="atk-qp-mode-grid">${contrastBtns}</div>
+          <div class="atk-sp-range-wrap">
+            <button type="button" class="atk-sp-step-btn" data-atk-depth-step="-1" aria-label="减小配色深浅">−</button>
+            <input type="range" class="atk-sp-range" data-atk-depth-range="1" min="0.2" max="1.5" step="0.1" value="${depthVal}" aria-label="配色深浅" />
+            <button type="button" class="atk-sp-step-btn" data-atk-depth-step="1" aria-label="增大配色深浅">+</button>
+            <span class="atk-sp-range-val" data-atk-depth-val="1">${Math.round(depthVal * 100)}%</span>
           </div>
         </div>
-      </div>
-      <div class="atk-sp-section">
-        <div class="atk-sp-section-head">
-          <span>独立槽位混搭</span>
-          <button type="button" class="atk-sp-preset-btn" data-atk-reset-slots="1">恢复全部跟随</button>
+        <div class="atk-sp-row-item">
+          <div class="atk-sp-row-info">
+            <span class="atk-sp-row-title">外观主题</span>
+            <span class="atk-sp-row-desc">在亮色与暗色外观之间切换，或跟随系统深浅色</span>
+          </div>
+          <div class="atk-qp-mode-grid">${modeBtns}</div>
         </div>
-        <div class="atk-sp-section-body">
-          <div class="atk-sp-slots-grid">${slotsHtml}</div>
+        <div class="atk-sp-row-item">
+          <div class="atk-sp-row-info">
+            <span class="atk-sp-row-title">对比度</span>
+            <span class="atk-sp-row-desc">增强文字、边框与侧栏层次的对比度（与 Antigravity 强烈对比度一致）</span>
+          </div>
+          <div class="atk-qp-mode-grid">${contrastBtns}</div>
         </div>
       </div>
-      <div class="atk-sp-sliders${cfg.ambientFx && slots.ambientId !== 'none' ? '' : ' atk-is-disabled'}">${slidersHtml}</div>
-      <div class="atk-qp-switches">${switchesHtml}</div>
-      ${statsEntry}
     `;
+
+    panel.innerHTML = [
+      renderCard({
+        id: 'palette',
+        icon: CARD_ICONS.palette,
+        title: '界面配色与默认搭配',
+        subtitle: '点击下方 6 套推荐搭配一键整套切换；也可在下方氛围、舞台边饰与图标槽位中自由混搭',
+        rightHtml: `<span class="atk-sp-ver" data-atk-sp-status="1">${esc(activeLabel)} · ${Math.round(depthVal * 100)}%</span>`,
+        bodyHtml: card1Body,
+      }),
+      renderCard({
+        id: 'ambient',
+        icon: CARD_ICONS.ambient,
+        title: '全屏主题氛围飘落特效',
+        subtitle: '开启各主题专属的离屏缓存飘落特效与底部彩蛋巡游',
+        rightHtml: `${renderInlineSlotSelect('ambientTheme', '氛围粒子主题槽位')}${renderMasterSwitch('ambient', '全屏主题氛围飘落特效总开关')}`,
+        bodyHtml: `<div class="atk-sp-slider-list${cfg.ambientFx && slots.ambientId !== 'none' ? '' : ' atk-is-disabled'}">${slidersHtml}</div>`,
+      }),
+      renderCard({
+        id: 'stage',
+        icon: CARD_ICONS.stage,
+        title: '输入框舞台与边饰',
+        subtitle: '高清 Canvas 离屏绘制贴弧顶沿与边角场景，流式工作态自动平滑交叉淡入淡出',
+        rightHtml: `${renderInlineSlotSelect('stageDecorTheme', '舞台与边角主题槽位')}${renderMasterSwitch('stage', '输入框舞台与边饰总开关')}`,
+        bodyHtml: `<div class="atk-sp-group-grid">${renderFeatCells(['eqDock', 'composerDecor'])}</div>`,
+      }),
+      renderCard({
+        id: 'icons',
+        icon: CARD_ICONS.icons,
+        title: '侧栏与交互图标',
+        subtitle: '正在生成的会话在侧栏显示主题专属旋转图标与呼吸提示',
+        rightHtml: `${renderInlineSlotSelect('iconTheme', '侧栏与交互图标主题槽位')}${renderMasterSwitch('icons', '侧栏与交互图标总开关')}`,
+        bodyHtml: `<div class="atk-sp-group-grid">${renderFeatCells(['sidebarEq', 'workspaceVinyl', 'playStopBtn'])}</div>`,
+      }),
+      renderCard({
+        id: 'stats',
+        icon: CARD_ICONS.stats,
+        title: '统计与遥测',
+        subtitle: '关闭后仅保留主题皮肤，暂停会话日志归因与底栏胶囊',
+        rightHtml: renderMasterSwitch('stats', '统计与遥测总开关'),
+        bodyHtml: `<div class="atk-sp-group-grid">${renderFeatCells(['liveMetricsPill', 'rhythmStats', 'capsuleQuotaInfo', 'officialQuota'])}</div>${statsEntry}`,
+      }),
+      renderCard({
+        id: 'compat',
+        icon: CARD_ICONS.compat,
+        title: '性能与兼容',
+        subtitle: `当前版本 · v${esc(KIT_VERSION)}（已适配 Antigravity 2.41+）`,
+        rightHtml: `<span class="atk-sp-ver-pill">v${esc(KIT_VERSION)}</span>`,
+        bodyHtml: `<div class="atk-sp-group-grid">${renderFeatCells(['mergeContextRing', 'holidayAutoYield', 'completionSound', 'lowSpecMode', 'autoRelaunchOnUpgrade', 'nativeChinese'])}</div>`,
+      }),
+    ].join('');
 
     const commitSlider = (key, rawVal) => {
       const sp = SLIDER_SPECS.find((s) => s.key === key);
@@ -1712,6 +2078,19 @@ ${tokenLines}
       applyAll({ skipPanelRebuild: true });
       syncPanelDom(panel);
     };
+
+    panel.querySelectorAll('[data-atk-pick-theme]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const nextId = b.getAttribute('data-atk-pick-theme') || 'native';
+        const cur = readState();
+        writeState({ themeId: nextId, mode: cur.mode || 'auto' });
+        writeSettings({ ...readSettings(), ambientTheme: 'follow', stageDecorTheme: 'follow', iconTheme: 'follow' });
+        applyAll();
+        setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 60);
+        setTimeout(() => { if (!disposed) ensureSettingsPanel(false); }, 240);
+      };
+    });
 
     panel.querySelectorAll('[data-atk-pick-mode]').forEach((b) => {
       b.onclick = (e) => {
@@ -1752,6 +2131,7 @@ ${tokenLines}
     });
 
     panel.querySelectorAll('[data-atk-slot-select]').forEach((sel) => {
+      sel.onclick = (e) => { e.stopPropagation(); };
       sel.onchange = (e) => {
         e.stopPropagation();
         const k = sel.getAttribute('data-atk-slot-select');
@@ -1769,11 +2149,26 @@ ${tokenLines}
       };
     }
 
+    panel.querySelectorAll('[data-atk-group-master]').forEach((sw) => {
+      sw.onclick = (e) => {
+        e.stopPropagation();
+        const gid = sw.getAttribute('data-atk-group-master');
+        const keys = GROUP_MASTER_KEYS[gid] || [];
+        if (keys.length === 0) return;
+        const curCfg = readSettings();
+        const anyOn = keys.some((k) => Boolean(curCfg[k]));
+        const nextCfg = { ...curCfg };
+        for (const k of keys) nextCfg[k] = !anyOn;
+        writeSettings(nextCfg);
+        applyAll();
+      };
+    });
+
     panel.querySelectorAll('[data-atk-group-toggle]').forEach((btn) => {
       btn.onclick = (e) => {
         e.stopPropagation();
         const gid = btn.getAttribute('data-atk-group-toggle');
-        openGroupState[gid] = openGroupState[gid] === false;
+        openGroupState[gid] = !(openGroupState[gid] === true);
         syncPanelDom(panel);
       };
     });
@@ -1951,7 +2346,7 @@ ${tokenLines}
         const bodyHtml = qList.length > 0
           ? `<div class="atk-lc-quota-grid">${qList.slice(0, 4).map((g) => `
               <div class="atk-lc-quota-card">
-                <div class="atk-lc-quota-group">${esc(g.group)}</div>
+                <div class="atk-lc-quota-group">${esc(g.group || g.title || '模型额度')}</div>
                 ${g.items.slice(0, 3).map((it) => `
                   <div class="atk-lc-quota-item">
                     <div class="atk-lc-quota-l">
@@ -3965,6 +4360,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     const html = document.documentElement;
     const st = readState();
     const cfg = readSettings();
+    syncNativeChineseLocale(cfg);
     const theme = findThemeById(st.themeId);
     const nativeForced = !theme && (st.mode === 'light' || st.mode === 'dark');
     const polarity = !theme ? (nativeForced ? st.mode : null) : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
@@ -3973,7 +4369,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     const iconMeta = getThemeMetaById(slots.iconId);
     const stageMeta = getThemeMetaById(slots.stageDecorId);
     const paletteDepth = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
-    const strongContrast = cfg.contrast === 'strong' || detectNativeStrongContrast();
+    const strongContrast = cfg.contrast === 'strong';
     lastStrongContrast = strongContrast;
 
     const visualSig = `${theme ? theme.id : 'native'}|${effectivePolarity}|${strongContrast ? 1 : 0}|${paletteDepth}|${slots.ambientId}|${slots.stageDecorId}|${slots.iconId}`;
@@ -4199,7 +4595,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     const slots = getResolvedSlotIds(st, cfg);
     const iconMeta = getThemeMetaById(slots.iconId);
     const paletteDepth = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
-    const strongContrast = cfg.contrast === 'strong' || detectNativeStrongContrast();
+    const strongContrast = cfg.contrast === 'strong';
     if (document.querySelector('[data-slot="toggle-group"]')) {
       ensureSettingsButtons(theme, pol);
       ensureSettingsPanel(false);
@@ -4330,13 +4726,14 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
       const slots = getResolvedSlotIds(st, cfg);
       const iconMeta = getThemeMetaById(slots.iconId);
       const paletteDepth = clampStep(cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0);
-      const strongContrast = cfg.contrast === 'strong' || detectNativeStrongContrast();
+      const strongContrast = cfg.contrast === 'strong';
       syncSidecarTheme(theme, effPol, true, iconMeta, strongContrast, paletteDepth);
     });
   }
 
-  // 监听 html 内联 style / class / data-theme 变化，实时响应原生「对比度」与「浅色/暗色」切换
+  // 监听 html 内联 style / class / data-theme 变化，仅在原生「对比度」或「浅色/暗色」真实切换时同步
   let lastNativePolaritySeen = resolveNativePolarity();
+  let lastNativeStrongSeen = detectNativeStrongContrast();
   const htmlStyleObs = new MutationObserver((mutations) => {
     if (disposed) return;
     let checkStyle = false;
@@ -4352,7 +4749,14 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     let needApply = false;
     if (checkStyle) {
       const nowStrong = detectNativeStrongContrast();
-      if (nowStrong !== lastStrongContrast) needApply = true;
+      if (nowStrong !== lastNativeStrongSeen) {
+        lastNativeStrongSeen = nowStrong;
+        const nextC = nowStrong ? 'strong' : 'default';
+        if (readSettings().contrast !== nextC) {
+          writeSettings({ ...readSettings(), contrast: nextC });
+        }
+        needApply = true;
+      }
     }
     if (checkNativePol) {
       const nowPol = resolveNativePolarity();
@@ -4404,6 +4808,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     if (switchClearTimer) { clearTimeout(switchClearTimer); switchClearTimer = 0; }
     domObs.disconnect();
     htmlStyleObs.disconnect();
+    stopLiveI18n(true);
     if (typeof activeExtrasDispose === 'function') {
       try { activeExtrasDispose(); } catch {}
     }

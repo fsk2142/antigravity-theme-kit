@@ -191,7 +191,7 @@
 
   /* DSH 同款 2×2 KPI 卡片网格 */
   .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-  @media (max-width: 580px) { .kpi-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 580px) { .kpi-grid { grid-template-columns: minmax(0, 1fr); } }
   .kpi-card {
     position: relative; border: 1px solid var(--border-2); border-radius: 11px;
     padding: 13px 15px; background: var(--card);
@@ -230,7 +230,7 @@
 
   /* Tab 1: 活跃热力图 + 右侧 7 档强度分布 */
   .hm-layout { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 16px; align-items: start; }
-  @media (max-width: 720px) { .hm-layout { grid-template-columns: 1fr; } }
+  @media (max-width: 720px) { .hm-layout { grid-template-columns: minmax(0, 1fr); } }
   .hm-scroll { overflow-x: auto; padding-bottom: 4px; }
   .hm-wrap { display: inline-flex; align-items: flex-start; gap: 8px; }
   .hm-days {
@@ -269,7 +269,7 @@
   .tier-row:hover, .tier-row[data-active="1"] { background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--text-1); }
   .tier-swatch { width: 10px; height: 10px; border-radius: 2.5px; flex: 0 0 auto; }
   .tier-bar-bg { flex: 1; height: 5px; border-radius: 99px; background: var(--layer-3); overflow: hidden; }
-  .tier-bar-fg { height: 100%; border-radius: 99px; transition: width 0.25s ease; }
+  .tier-bar-fg { height: 100%; border-radius: 99px; transition: opacity 0.2s ease; }
   .tier-cnt { width: 26px; text-align: right; color: var(--text-4); }
 
   /* Tab 2: DSH 同款 15 日音浪堆叠柱图 */
@@ -319,7 +319,7 @@
   .m-track { height: 6px; border-radius: 99px; background: var(--layer-3); position: relative; overflow: visible; }
   .m-bar-wrap {
     position: relative; height: 6px; border-radius: 99px; display: flex; overflow: visible;
-    transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity 0.2s ease;
   }
   .m-seg { height: 100%; }
   .m-seg:first-child { border-top-left-radius: 99px; border-bottom-left-radius: 99px; }
@@ -570,7 +570,7 @@
           ? '<div class="empty">当前时间范围内暂无调用记录</div>'
           : `
             <div class="trend-legend">
-              <span>缓存读取 · 未缓存输入 · 模型输出</span>
+              <span>近 15 日 Token 构成</span>
               <span class="legend-items">
                 <span class="legend-item"><i class="legend-dot" style="background:var(--chart-cache)"></i>缓存读取</span>
                 <span class="legend-item"><i class="legend-dot" style="background:var(--chart-in)"></i>未缓存输入</span>

@@ -16,12 +16,12 @@
   const COMPOSER_SEL = '#antigravity\\.agentSidePanelInputBox, [id="antigravity.agentSidePanelInputBox"], .surface-composer, [data-side-panel-composer], [data-testid="side-question-tab-composer"]';
   const STOP_BTN_SEL = [
     'button[data-testid="input-cancel-button"]',
-    'button[data-testid*="cancel" i]',
-    'button[data-testid*="stop" i]',
-    'button[aria-label*="停止" i]',
+    'button[data-testid*="cancel" i]:not([aria-label*="取消编辑" i]):not([aria-label*="Cancel edit" i])',
+    'button[data-testid*="stop" i]:not([aria-label*="录音" i]):not([aria-label*="Record" i])',
+    'button[aria-label*="停止" i]:not([aria-label*="录音" i]):not([aria-label*="转录" i])',
     'button[aria-label*="中断" i]',
-    'button[aria-label*="Stop" i]',
-    'button[aria-label*="Cancel" i]',
+    'button[aria-label*="Stop" i]:not([aria-label*="Record" i]):not([aria-label*="transcript" i])',
+    'button[aria-label*="Cancel" i]:not([aria-label*="Cancel edit" i]):not([aria-label*="recording" i])',
   ].join(',');
 
   const rrect = (c, x, y, w, h, r) => {
@@ -1631,7 +1631,7 @@
           }
           if (api.getSetting('playStopBtn') && api.getSetting('playBtnPulse') && !cachedLowSpec) {
             try {
-              const sendBtns = document.querySelectorAll('button[data-testid="send-button"], .agy-send-button, .surface-composer button[data-testid*="send" i]:not([data-atk-owned="1"])');
+              const sendBtns = document.querySelectorAll('button[data-testid="send-button"], .agy-send-button, .surface-composer button[data-testid*="send" i]:not([data-atk-owned="1"]):not([aria-haspopup]):not([aria-expanded])');
               for (let bi = 0; bi < sendBtns.length; bi += 1) {
                 const sb = sendBtns[bi];
                 if (!sb || sb.tagName !== 'BUTTON') continue;

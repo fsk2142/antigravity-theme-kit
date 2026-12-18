@@ -11,6 +11,7 @@
   "runningIconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\"><defs><linearGradient id=\"atk_sp_r1\" x1=\"6\" y1=\"3\" x2=\"18\" y2=\"21\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#D8C8FF\"/><stop offset=\"100%\" stop-color=\"#6D5BD0\"/></linearGradient></defs><g fill=\"url(#atk_sp_r1)\"><ellipse cx=\"12\" cy=\"6.2\" rx=\"2.9\" ry=\"4.5\"/><ellipse cx=\"12\" cy=\"17.8\" rx=\"2.9\" ry=\"4.5\"/><ellipse cx=\"6.2\" cy=\"12\" rx=\"4.5\" ry=\"2.9\"/><ellipse cx=\"17.8\" cy=\"12\" rx=\"4.5\" ry=\"2.9\"/></g><circle cx=\"12\" cy=\"12\" r=\"2.7\" fill=\"#FEF08A\" stroke=\"#EAB308\" stroke-width=\"0.7\"/><circle cx=\"11.4\" cy=\"11.4\" r=\"0.7\" fill=\"#FFFFFF\"/></svg>",
   "light": {
     "accent": "#6D5BD0",
+    "accentFg": "#FFFFFF",
     "accentDeep": "#5442B5",
     "accentHover": "#5E4CC2",
     "accentLink": "#5B49BF",
@@ -34,7 +35,7 @@
     "text1": "#211E30",
     "text2": "#3E3957",
     "text3": "#5B5478",
-    "text4": "#756E94",
+    "text4": "#6E678E",
     "text5": "#8F88AD",
     "codeBlock": "#F0ECF9",
     "codeBanner": "#E6E0F4",
@@ -60,6 +61,7 @@
   },
   "dark": {
     "accent": "#9B8AFB",
+    "accentFg": "#16122B",
     "accentDeep": "#7E6CEB",
     "accentHover": "#B1A3FC",
     "accentLink": "#A899FC",
@@ -83,7 +85,7 @@
     "text1": "#EFECF9",
     "text2": "#C9C3E0",
     "text3": "#A29BC2",
-    "text4": "#867FA8",
+    "text4": "#938CB5",
     "text5": "#726B94",
     "codeBlock": "#13121E",
     "codeBanner": "#1D1B2D",

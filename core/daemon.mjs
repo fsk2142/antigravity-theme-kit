@@ -16,7 +16,7 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { collectAntigravityStats, collectLiveTelemetry } from './stats-reader.mjs';
 
@@ -27,13 +27,16 @@ const THEMES_DIR = path.join(ROOT_DIR, 'themes');
 const PID_FILE = path.join(ROOT_DIR, 'daemon.pid');
 const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const DEFAULT_PORTS = [9222, 9223, 9229, 9333];
 const POLL_INTERVAL_MS = 3500;
 const IDLE_POLL_INTERVAL_MS = 500;
 const POST_INJECT_VERIFY_MS = 8000;
 const PROC_SCAN_INTERVAL_MS = 300000;
+const NO_CDP_PROC_SCAN_INTERVAL_MS = 12000;
 const LNK_BACKUP_FILE = path.join(ROOT_DIR, '.lnk-backups.json');
+const UPGRADE_STATE_FILE = path.join(ROOT_DIR, '.upgrade-state.json');
+const UPGRADE_RELAUNCH_COOLDOWN_MS = 60 * 1000;
 const DEFAULT_CDP_PORT = 9222;
 const SHORTCUT_HEAL_COOLDOWN_MS = 5 * 60 * 1000;
 const API_TOKEN_FILE = path.join(ROOT_DIR, '.api-token');
@@ -109,14 +112,17 @@ function parseArgs(argv) {
 let cachedProcPorts = [];
 let lastProcScanAt = 0;
 let lastSeenAntigravityProcRunning = false;
+let lastSeenAntigravityExePath = '';
+let upgradeRelaunchInFlight = false;
 
-function discoverRunningAntigravityPorts(force = false) {
+function discoverRunningAntigravityPorts(force = false, noCdpMode = false) {
   const now = Date.now();
-  if (!force && now - lastProcScanAt < PROC_SCAN_INTERVAL_MS) return Promise.resolve(cachedProcPorts);
+  const interval = noCdpMode ? NO_CDP_PROC_SCAN_INTERVAL_MS : PROC_SCAN_INTERVAL_MS;
+  if (!force && now - lastProcScanAt < interval) return Promise.resolve(cachedProcPorts);
   lastProcScanAt = now;
   if (process.platform !== 'win32') return Promise.resolve([]);
   return new Promise((resolve) => {
-    const ps = "Get-CimInstance Win32_Process -Filter \"Name LIKE 'Antigravity%'\" | Select-Object -ExpandProperty CommandLine";
+    const ps = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $p = @(Get-CimInstance Win32_Process -Filter \"Name LIKE 'Antigravity%'\" -ErrorAction SilentlyContinue | Select-Object ExecutablePath, CommandLine); $j = if ($p.Count -gt 0) { $p | ConvertTo-Json -Compress } else { '[]' }; [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($j))";
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
       encoding: 'utf8', timeout: 3500, windowsHide: true,
     }, (err, stdout) => {
@@ -124,24 +130,125 @@ function discoverRunningAntigravityPorts(force = false) {
         resolve(cachedProcPorts);
         return;
       }
-      const trimmed = String(stdout || '').trim();
-      lastSeenAntigravityProcRunning = trimmed.length > 0;
-      if (!trimmed) {
-        cachedProcPorts = [];
+      const b64 = String(stdout || '').trim();
+      if (!b64) {
         resolve(cachedProcPorts);
         return;
       }
-      const ports = new Set();
-      const re = /--remote-debugging-port=(\d{2,5})/gi;
-      let m;
-      while ((m = re.exec(trimmed)) !== null) {
-        const p = Number(m[1]);
-        if (p > 0 && p < 65536) ports.add(p);
+      try {
+        const parsed = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+        const list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+        lastSeenAntigravityProcRunning = list.length > 0;
+        if (list.length === 0) {
+          cachedProcPorts = [];
+          resolve(cachedProcPorts);
+          return;
+        }
+        const ports = new Set();
+        let exeFound = '';
+        for (const item of list) {
+          if (!exeFound && item && item.ExecutablePath && /antigravity\.exe$/i.test(String(item.ExecutablePath))) {
+            exeFound = String(item.ExecutablePath);
+          }
+          const cmd = String((item && item.CommandLine) || '');
+          const re = /--remote-debugging-port=(\d{2,5})/gi;
+          let m;
+          while ((m = re.exec(cmd)) !== null) {
+            const p = Number(m[1]);
+            if (p > 0 && p < 65536) ports.add(p);
+          }
+        }
+        if (exeFound) lastSeenAntigravityExePath = exeFound;
+        cachedProcPorts = Array.from(ports);
+        resolve(cachedProcPorts);
+      } catch {
+        resolve(cachedProcPorts);
       }
-      cachedProcPorts = Array.from(ports);
-      resolve(cachedProcPorts);
     });
   });
+}
+
+function readUpgradeState() {
+  try {
+    if (!fs.existsSync(UPGRADE_STATE_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(UPGRADE_STATE_FILE, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
+}
+
+function writeUpgradeState(next) {
+  try {
+    fs.writeFileSync(UPGRADE_STATE_FILE, JSON.stringify(next, null, 2), 'utf8');
+  } catch {}
+}
+
+function computeExeSignature(exePath) {
+  if (!exePath) return '';
+  try {
+    const st = fs.statSync(exePath);
+    return `${exePath.toLowerCase()}|${st.size}|${Math.round(st.mtimeMs)}`;
+  } catch { return ''; }
+}
+
+function isAutoRelaunchOnUpgradeEnabled() {
+  try {
+    const prefsFile = path.join(ROOT_DIR, 'prefs.json');
+    if (!fs.existsSync(prefsFile)) return true;
+    const parsed = JSON.parse(fs.readFileSync(prefsFile, 'utf8'));
+    if (parsed && parsed.settings && typeof parsed.settings.autoRelaunchOnUpgrade === 'boolean') {
+      return parsed.settings.autoRelaunchOnUpgrade;
+    }
+  } catch {}
+  return true;
+}
+
+
+function recordHealthyExeBaseline() {
+  if (process.platform !== 'win32') return;
+  const candidates = [
+    lastSeenAntigravityExePath,
+    path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'Antigravity', 'Antigravity.exe'),
+    path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Antigravity', 'Antigravity.exe'),
+  ].filter(Boolean);
+  const exePath = candidates.find((p) => { try { return fs.existsSync(p); } catch { return false; } });
+  const sig = computeExeSignature(exePath);
+  if (!sig) return;
+  const st = readUpgradeState();
+  if (st.lastExeSignature !== sig) {
+    writeUpgradeState({ ...st, lastExeSignature: sig, lastHealthyAt: Date.now() });
+  }
+}
+
+async function maybeAutoRelaunchAfterUpgrade() {
+  if (process.platform !== 'win32' || upgradeRelaunchInFlight) return;
+  if (!isAutoRelaunchOnUpgradeEnabled()) return;
+  const exePath = lastSeenAntigravityExePath;
+  const sig = computeExeSignature(exePath);
+  if (!sig) return;
+  const st = readUpgradeState();
+  // 仅当检测到 Antigravity.exe 二进制发生变化（刚完成版本升级）且本次升级尚未自动重启过时触发，严防死循环
+  if (!st.lastExeSignature || st.lastExeSignature === sig) return;
+  if (st.lastRelaunchedSignature === sig) return;
+  if (st.lastRelaunchAt && Date.now() - st.lastRelaunchAt < UPGRADE_RELAUNCH_COOLDOWN_MS) return;
+  const installScript = path.join(ROOT_DIR, 'install.mjs');
+  if (!fs.existsSync(installScript)) return;
+
+  upgradeRelaunchInFlight = true;
+  try {
+    logDaemon('INFO', `detected Antigravity upgrade without CDP (exe=${exePath}), healing shortcuts and scheduling auto-relaunch in 4s`);
+    await maybeHealWindowsShortcuts('upgrade_detected', true);
+    await new Promise((r) => setTimeout(r, 4000));
+    if (!fs.existsSync(exePath)) return;
+    writeUpgradeState({ ...st, lastRelaunchedSignature: sig, lastRelaunchAt: Date.now() });
+    const child = spawn(process.execPath, [installScript, 'relaunch'], {
+      cwd: ROOT_DIR, detached: true, stdio: 'ignore', windowsHide: true,
+    });
+    child.unref();
+  } catch (err) {
+    logDaemon('WARN', `auto-relaunch after upgrade failed: ${err?.message || err}`);
+  } finally {
+    upgradeRelaunchInFlight = false;
+  }
 }
 
 // Windows 快捷方式更新后自愈（纯当前用户目录、Base64 UTF-8 防中文乱码、事件触发零空闲开销）
@@ -154,12 +261,17 @@ function getUserShortcutRoots() {
   if (process.platform !== 'win32') return [];
   const home = os.homedir();
   const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+  const programData = process.env.ProgramData || 'C:\\ProgramData';
+  const publicDir = process.env.PUBLIC || 'C:\\Users\\Public';
   const candidates = [
     path.join(home, 'Desktop'),
     path.join(home, 'OneDrive', 'Desktop'),
     process.env.OneDrive ? path.join(process.env.OneDrive, 'Desktop') : '',
+    path.join(publicDir, 'Desktop'),
     path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    path.join(programData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
     path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar'),
+    path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'StartMenu'),
   ].filter(Boolean);
   return [...new Set(candidates)].filter((d) => { try { return fs.existsSync(d); } catch { return false; } });
 }
@@ -234,11 +346,15 @@ function maybeHealWindowsShortcuts(reason, force = false) {
   const psScript = `
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $wsh = New-Object -ComObject WScript.Shell
-$roots = @([Environment]::GetFolderPath('Desktop'))
+$roots = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'))
 if ($env:OneDrive) { $roots += Join-Path $env:OneDrive 'Desktop' }
 if ($env:USERPROFILE) { $roots += Join-Path $env:USERPROFILE 'OneDrive\\Desktop' }
 $roots += [Environment]::GetFolderPath('Programs')
-if ($env:APPDATA) { $roots += Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar' }
+$roots += [Environment]::GetFolderPath('CommonPrograms')
+if ($env:APPDATA) {
+  $roots += Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'
+  $roots += Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\StartMenu'
+}
 $roots = @($roots | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
 $results = @()
 foreach ($r in $roots) {
@@ -452,6 +568,7 @@ function cdpEvaluateRawSocket(wsUrl, expression, timeoutMs = 4500) {
   });
 }
 
+
 function cdpEvaluate(wsUrl, expression) {
   return typeof globalThis.WebSocket === 'function' ? cdpEvaluateNativeWs(wsUrl, expression) : cdpEvaluateRawSocket(wsUrl, expression);
 }
@@ -465,8 +582,8 @@ function isAntigravityTarget(t) {
   }
   if (t.type === 'page') {
     if (/^(file|vscode-file|app|antigravity|jetski):\/\//i.test(url) || /antigravity/i.test(String(t.title || ''))) return true;
-    // 应用刚打开时 document.title 可能还没写上；本地应用的会话/侧栏 URL 已经可作为早期识别信号
-    if (/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/(?:c\/[0-9a-f-]{36}|view\/|settings(?:\/|\?|$))/i.test(url)) return true;
+    // 应用刚打开时 document.title 可能还没写上；本地应用的会话/侧栏/入口 URL 已经可作为早期识别信号
+    if (/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/(?:c\/[0-9a-f-]{36}|view\/|settings(?:\/|\?|$)|index\.html(?:$|\?))/i.test(url)) return true;
   }
   if (t.type === 'iframe' && /^plugin:\/\/swarm--/i.test(url)) return true;
   return false;
@@ -566,7 +683,7 @@ function parseQuotaSummaryPayload(data) {
       }
       // 保持 每周限额 在前、5 小时限额 在后，与官方弹窗顺序一致
       items.sort((a, b) => (a.label.includes('每周') ? 0 : 1) - (b.label.includes('每周') ? 0 : 1));
-      if (items.length > 0) quotas.push({ title, items });
+      if (items.length > 0) quotas.push({ group: title, title, items });
     }
     if (quotas.length > 0) return quotas;
   }
@@ -590,10 +707,10 @@ function parseQuotaSummaryPayload(data) {
     }
     const quotas = [];
     if (gemMin !== null) {
-      quotas.push({ title: 'Gemini 模型', items: [{ label: '5 小时限额', pct: gemMin, resetText: gemMin < 100 ? formatResetCountdownZh(gemReset) : '' }] });
+      quotas.push({ group: 'Gemini 模型', title: 'Gemini 模型', items: [{ label: '5 小时限额', pct: gemMin, resetText: gemMin < 100 ? formatResetCountdownZh(gemReset) : '' }] });
     }
     if (tpMin !== null) {
-      quotas.push({ title: 'Claude 与 GPT 模型', items: [{ label: '5 小时限额', pct: tpMin, resetText: tpMin < 100 ? formatResetCountdownZh(tpReset) : '' }] });
+      quotas.push({ group: 'Claude 与 GPT 模型', title: 'Claude 与 GPT 模型', items: [{ label: '5 小时限额', pct: tpMin, resetText: tpMin < 100 ? formatResetCountdownZh(tpReset) : '' }] });
     }
     if (quotas.length > 0) return quotas;
   }
@@ -939,7 +1056,6 @@ function startLocalStatsServer(preferredPort = 18765, retriesLeft = 3) {
                   try { fs.rmSync(tmpFile, { force: true }); } catch {}
                   fs.writeFileSync(prefsFile, payloadStr, 'utf8');
                 }
-                if (parsed?.state?.themeId) { _payloadFileSig = ''; _payloadCache = null; }
                 sendRes(res, 200, '{"ok":true}');
               } catch (e) {
                 sendRes(res, 400, JSON.stringify({ ok: false, error: String(e?.message || e) }));
@@ -1233,7 +1349,7 @@ async function discoverActiveTargets(extraPorts, forceProcScan = false, scanAllP
 
   // 仅在显式强制扫描或常规端口全未命中时才回退到 PowerShell 进程命令行扫描
   if (forceProcScan || out.length === 0) {
-    const procPorts = await discoverRunningAntigravityPorts(forceProcScan);
+    const procPorts = await discoverRunningAntigravityPorts(forceProcScan, out.length === 0);
     const extraDiscovered = procPorts.filter((p) => !fastPorts.includes(p));
     if (extraDiscovered.length > 0 || (out.length === 0 && procPorts.length > 0)) {
       const merged = [...new Set([...extraPorts, ...procPorts, ...DEFAULT_PORTS])];
@@ -1444,8 +1560,12 @@ async function runDaemon(extraPorts) {
       }
       const hits = await discoverActiveTargets(extraPorts, false, heartbeatTick === 0);
       lastTargetCount = hits.length;
+      if (hits.length > 0) {
+        recordHealthyExeBaseline();
+      }
       if (hits.length === 0 && lastSeenAntigravityProcRunning) {
         maybeHealWindowsShortcuts('proc_no_cdp').catch(() => {});
+        maybeAutoRelaunchAfterUpgrade().catch(() => {});
       } else if (heartbeatTick === 0 && hasKnownShortcutChanged()) {
         maybeHealWindowsShortcuts('lnk_mtime_changed', true).catch(() => {});
       }

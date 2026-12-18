@@ -1,6 +1,6 @@
 {
   "name": "antigravity-theme-kit",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "Antigravity 2.34+ / 2.38+ 轻量可扩展主题框架（core 底座 + themes 可插拔皮肤 + plugins 原生 Sidecar 律动统计，与任意汉化补丁零冲突共存）",
