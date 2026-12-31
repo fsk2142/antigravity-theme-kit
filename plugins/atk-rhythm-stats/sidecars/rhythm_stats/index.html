@@ -6,68 +6,72 @@
 <title>用量统计</title>
 <style>
   :root {
-    --bg-0: #F7F4F5;
-    --bg-1: #F1ECEE;
-    --card: #FCFBFB;
-    --layer-2: #F1ECEE;
-    --layer-3: #EAE3E6;
-    --border-1: #E5DDE0;
-    --border-2: #D8CFD3;
-    --text-1: #221F21;
-    --text-2: #3E383B;
-    --text-3: #5C5458;
-    --text-4: #736A6E;
-    --red: #EC4141;
-    --red-deep: #C20C0C;
-    --gold: #B87014;
-    --chart-cache: #E03A3A;
-    --chart-in: #8B1A2B;
-    --chart-out: #B56A10;
-    --hm-0: #EAE3E6;
-    --hm-1: #FDE0E0; --hm-2: #F9B4B4; --hm-3: #F27D7D;
-    --hm-4: #EC4141; --hm-5: #C4202B; --hm-6: #8F1226; --hm-7: #5C091B;
+    --bg-0: #FFFFFF;
+    --bg-1: #FAFAFA;
+    --card: #FFFFFF;
+    --layer-2: #F4F6F9;
+    --layer-3: #EAEFF5;
+    --border-1: #E5E9F0;
+    --border-2: #D5DCE6;
+    --text-1: #0A0A0C;
+    --text-2: #3F3F46;
+    --text-3: #52525B;
+    --text-4: #71717A;
+    --red: #2F75C3;
+    --red-deep: #1D588E;
+    --gold: #2F75C3;
+    --chart-cache: #2F75C3;
+    --chart-in: #7AA8DC;
+    --chart-out: #94A3B8;
+    --hm-0: #F2F4F7;
+    --hm-1: #E3EDF8; --hm-2: #C5DCF3; --hm-3: #99C1EB;
+    --hm-4: #639CDE; --hm-5: #2F75C3; --hm-6: #225A98; --hm-7: #163E6B;
   }
   @media (prefers-color-scheme: dark) {
     html:not([data-mode="light"]) {
-      --bg-0: #211F24;
-      --bg-1: #252329;
-      --card: #2B2830;
-      --layer-2: #2A272F;
-      --layer-3: #302D36;
-      --border-1: #38343E;
-      --border-2: #433E4A;
-      --text-1: #E6E2E5;
-      --text-2: #C2BCC2;
-      --text-3: #9E969E;
-      --text-4: #847C85;
-      --gold: #E5A93C;
-      --chart-cache: #EC4141;
-      --chart-in: #FF8FA3;
-      --chart-out: #E5A93C;
-      --hm-0: #34303B;
-      --hm-1: #4A2A32; --hm-2: #59262E; --hm-3: #822933;
-      --hm-4: #B52B34; --hm-5: #E04343; --hm-6: #FF6B6B; --hm-7: #FF8FA3;
+      --bg-0: #111317;
+      --bg-1: #171A1F;
+      --card: #1A1D22;
+      --layer-2: #1E2228;
+      --layer-3: #262B33;
+      --border-1: #2A2F38;
+      --border-2: #373E49;
+      --text-1: #F1F5F9;
+      --text-2: #CBD5E1;
+      --text-3: #94A3B8;
+      --text-4: #7E8B9C;
+      --red: #4E9DE0;
+      --red-deep: #3B82F6;
+      --gold: #4E9DE0;
+      --chart-cache: #4E9DE0;
+      --chart-in: #7EB8EB;
+      --chart-out: #64748B;
+      --hm-0: #1E2228;
+      --hm-1: #1D2C3D; --hm-2: #213B57; --hm-3: #264C75;
+      --hm-4: #2E6098; --hm-5: #3F7EC2; --hm-6: #5BA1E4; --hm-7: #8FC4F4;
     }
   }
   html[data-mode="dark"] {
-    --bg-0: #211F24;
-    --bg-1: #252329;
-    --card: #2B2830;
-    --layer-2: #2A272F;
-    --layer-3: #302D36;
-    --border-1: #38343E;
-    --border-2: #433E4A;
-    --text-1: #E6E2E5;
-    --text-2: #C2BCC2;
-    --text-3: #9E969E;
-    --text-4: #847C85;
-    --gold: #E5A93C;
-    --chart-cache: #EC4141;
-    --chart-in: #FF8FA3;
-    --chart-out: #E5A93C;
-    --hm-0: #34303B;
-    --hm-1: #4A2A32; --hm-2: #59262E; --hm-3: #822933;
-    --hm-4: #B52B34; --hm-5: #E04343; --hm-6: #FF6B6B; --hm-7: #FF8FA3;
+    --bg-0: #111317;
+    --bg-1: #171A1F;
+    --card: #1A1D22;
+    --layer-2: #1E2228;
+    --layer-3: #262B33;
+    --border-1: #2A2F38;
+    --border-2: #373E49;
+    --text-1: #F1F5F9;
+    --text-2: #CBD5E1;
+    --text-3: #94A3B8;
+    --text-4: #7E8B9C;
+    --red: #4E9DE0;
+    --red-deep: #3B82F6;
+    --gold: #4E9DE0;
+    --chart-cache: #4E9DE0;
+    --chart-in: #7EB8EB;
+    --chart-out: #64748B;
+    --hm-0: #1E2228;
+    --hm-1: #1D2C3D; --hm-2: #213B57; --hm-3: #264C75;
+    --hm-4: #2E6098; --hm-5: #3F7EC2; --hm-6: #5BA1E4; --hm-7: #8FC4F4;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -150,7 +154,7 @@
   .seg-btn {
     font: inherit; cursor: pointer; border: 1px solid transparent;
     border-radius: 7px; padding: 4px 10px; font-size: 12px; font-weight: 400;
-    background: transparent; color: var(--text-2); transition: all 0.14s ease;
+    background: transparent; color: var(--text-2); transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
   }
   .seg-btn:hover {
     color: var(--red);
@@ -166,7 +170,7 @@
     font: inherit; cursor: pointer;
     border: 1px solid color-mix(in srgb, var(--red) 22%, var(--border-2));
     background: color-mix(in srgb, var(--red) 4%, var(--card)); color: var(--text-2);
-    border-radius: 8px; padding: 5px 11px; font-size: 12px; transition: all 0.14s ease;
+    border-radius: 8px; padding: 5px 11px; font-size: 12px; transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
   }
   .btn:hover {
     border-color: color-mix(in srgb, var(--red) 55%, transparent);
@@ -327,7 +331,7 @@
   .atk-playhead-dot {
     position: absolute; right: -4.5px; top: 50%; transform: translateY(-50%);
     width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box;
-    background: #FFFFFF; border: 2px solid var(--red);
+    background: var(--card); border: 2px solid var(--red);
     box-shadow: 0 0 6px color-mix(in srgb, var(--red) 55%, transparent);
     pointer-events: none; z-index: 2;
   }
@@ -818,15 +822,23 @@
     }
   }
 
-  const DEFAULT_STATS_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none"><rect x="2.5" y="3.5" width="19" height="17" rx="4" fill="color-mix(in srgb, var(--red) 14%, transparent)" stroke="var(--red)" stroke-width="1.5"/><rect x="6" y="13" width="2.8" height="4.8" rx="1" fill="color-mix(in srgb, var(--red) 55%, #FFFFFF)"/><rect x="10.6" y="10.2" width="2.8" height="7.6" rx="1" fill="var(--red)"/><rect x="15.2" y="7.5" width="2.8" height="10.3" rx="1" fill="var(--red-deep)"/><path d="M6.4 10.8 L11.6 8 L17.2 5.6" stroke="var(--gold)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const DEFAULT_STATS_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none"><rect x="2.5" y="3.5" width="19" height="17" rx="4" fill="color-mix(in srgb, var(--red) 14%, transparent)" stroke="var(--red)" stroke-width="1.5"/><rect x="6" y="13" width="2.8" height="4.8" rx="1" fill="color-mix(in srgb, var(--red) 55%, var(--card))"/><rect x="10.6" y="10.2" width="2.8" height="7.6" rx="1" fill="var(--red)"/><rect x="15.2" y="7.5" width="2.8" height="10.3" rx="1" fill="var(--red-deep)"/><path d="M6.4 10.8 L11.6 8 L17.2 5.6" stroke="var(--gold)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   let curThemeIconSvg = '';
   let curThemeMotion = 'sway';
+  let receivedHostTheme = false;
+  const readyTimers = [];
+
+  const sendSidecarReady = () => {
+    try { window.parent?.postMessage({ type: 'atk-sidecar-ready' }, '*'); } catch {}
+  };
 
   // 监听宿主的 atk-sidecar-theme 私有协议（兼容 Antigravity 2.38.0+ /preload.js，实时跟随 6 套主题配色与主图标）
   window.addEventListener('message', (event) => {
-    if (event.source !== window.parent) return;
+    if (event.source !== window.parent && event.source !== window.top) return;
     const msg = event.data;
     if (!msg || msg.type !== 'atk-sidecar-theme' || !msg.payload) return;
+    receivedHostTheme = true;
+    while (readyTimers.length) clearTimeout(readyTimers.pop());
     const { mode, vars, fontFamily, iconSvg, iconMotion } = msg.payload;
     curThemeIconSvg = typeof iconSvg === 'string' ? iconSvg : '';
     curThemeMotion = iconMotion === 'spin' ? 'spin' : 'sway';
@@ -865,7 +877,9 @@
       for (const k of keys) rootEl.style.removeProperty(k);
     }
   });
-  try { window.parent?.postMessage({ type: 'atk-sidecar-ready' }, '*'); } catch {}
+  sendSidecarReady();
+  readyTimers.push(setTimeout(() => { if (!receivedHostTheme) sendSidecarReady(); }, 300));
+  readyTimers.push(setTimeout(() => { if (!receivedHostTheme) sendSidecarReady(); }, 1000));
   load();
 </script>
 </body>

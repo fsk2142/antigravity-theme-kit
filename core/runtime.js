@@ -1,5 +1,5 @@
 /**
- * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.1.1)
+ * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.1.2)
  *
  * 职责：
  *   1. 管理多套可插拔主题（themes/<id>/theme.json + 可选 extras.css / extras.js）
@@ -14,7 +14,7 @@
   }
 
   const BUNDLE = window.__ATK_BUNDLE__;
-  const KIT_VERSION = String((BUNDLE && BUNDLE.version) || '1.1.1');
+  const KIT_VERSION = String((BUNDLE && BUNDLE.version) || '1.1.2');
   const atkApiHeaders = (extra = {}) => (BUNDLE && BUNDLE.apiToken ? { ...extra, 'X-ATK-Token': BUNDLE.apiToken } : extra);
   if (!BUNDLE || !Array.isArray(BUNDLE.themes)) return;
 
@@ -73,6 +73,30 @@
     runningIconSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="none"><defs><linearGradient id="ag_r_bg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#EFF6FF"/><stop offset="100%" stop-color="#DBEAFE"/></linearGradient><linearGradient id="ag_r_ring" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="50%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs><circle cx="12" cy="12" r="9.5" fill="url(#ag_r_bg)" stroke="url(#ag_r_ring)" stroke-width="1.45"/><circle cx="12" cy="12" r="6.6" stroke="#3B82F6" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="5.5 3.2" stroke-linecap="round"/><ellipse cx="12" cy="12" rx="5.2" ry="2.0" transform="rotate(-22 12 12)" stroke="#38BDF8" stroke-width="1.15"/><circle cx="12" cy="12" r="2.7" fill="url(#ag_r_ring)"/><circle cx="11.1" cy="11.1" r="0.65" fill="#FFFFFF" opacity="0.85"/></svg>',
   };
 
+  // 原生反重力模式下的用量统计配色（对齐官方默认白/暗中性底色 + 官方主蓝 #2F75C3）
+  const ATK_NATIVE_STATS_PALETTE = {
+    light: {
+      bg0: '#FFFFFF', bg1: '#FAFAFA', bg2: '#F4F6F9', bg3: '#EAEFF5', card: '#FFFFFF',
+      border1: '#E5E9F0', border2: '#D5DCE6',
+      text1: '#0A0A0C', text2: '#3F3F46', text3: '#52525B', text4: '#71717A',
+      accent: '#2F75C3', accentFg: '#FFFFFF', accentDeep: '#1D588E', accentHover: '#2664AB',
+      accentSoft: 'rgba(47, 117, 195, 0.10)', gold: '#2F75C3',
+      chartCache: '#2F75C3', chartUncached: '#7AA8DC', chartOutput: '#94A3B8',
+      hm0: '#F2F4F7', hm1: '#E3EDF8', hm2: '#C5DCF3', hm3: '#99C1EB',
+      hm4: '#639CDE', hm5: '#2F75C3', hm6: '#225A98', hm7: '#163E6B',
+    },
+    dark: {
+      bg0: '#111317', bg1: '#171A1F', bg2: '#1E2228', bg3: '#262B33', card: '#1A1D22',
+      border1: '#2A2F38', border2: '#373E49',
+      text1: '#F1F5F9', text2: '#CBD5E1', text3: '#94A3B8', text4: '#7E8B9C',
+      accent: '#4E9DE0', accentFg: '#0B1220', accentDeep: '#3B82F6', accentHover: '#6AB0EA',
+      accentSoft: 'rgba(78, 157, 224, 0.14)', gold: '#4E9DE0',
+      chartCache: '#4E9DE0', chartUncached: '#7EB8EB', chartOutput: '#64748B',
+      hm0: '#1E2228', hm1: '#1D2C3D', hm2: '#213B57', hm3: '#264C75',
+      hm4: '#2E6098', hm5: '#3F7EC2', hm6: '#5BA1E4', hm7: '#8FC4F4',
+    },
+  };
+
   const DEFAULT_SETTINGS = {
     eqDock: true,            // 会话窗口活动舞台
     stageActors: true,       // 舞台角色巡游（eqDock 子项）
@@ -100,7 +124,6 @@
     completionSound: false,  // 生成完成双音提示音
     lowSpecMode: false,      // 低配流畅模式（降帧减粒子、关闭毛玻璃与装饰脉冲）
     autoRelaunchOnUpgrade: true, // 反重力升级后无 CDP 时自动带参重启恢复主题
-    nativeChinese: true,     // 零闪屏实时启用 Antigravity 2.41+ 官方内置 zh-CN.json 中文界面（免改 app.asar、免重载）
     ambientTheme: 'follow',  // 独立氛围粒子槽位：'follow' | 'none' | 'native' | themeId
     stageDecorTheme: 'follow', // 独立舞台与输入框装饰槽位：'follow' | 'none' | 'native' | themeId
     iconTheme: 'follow',     // 独立图标槽位：'follow' | 'none' | 'native' | themeId
@@ -200,7 +223,6 @@
     { key: 'completionSound', group: 'compat', label: '生成完成提示音', attr: 'data-atk-sound' },
     { key: 'lowSpecMode', group: 'compat', label: '低配流畅模式（降帧省电）', attr: 'data-atk-low-spec' },
     { key: 'autoRelaunchOnUpgrade', group: 'compat', label: '升级后自动带参重启（防主题丢失）', attr: 'data-atk-auto-relaunch' },
-    { key: 'nativeChinese', group: 'compat', label: '官方内置中文汉化（2.41+ 零闪屏）', attr: 'data-atk-native-zh' },
   ];
 
   let disposed = false;
@@ -357,258 +379,6 @@
     return _cachedSettings;
   };
 
-  // 零闪屏官方内置中文实时译者：直接读取当前 Antigravity 自身提供的 /i18n/en.json 与 /i18n/zh-CN.json，
-  // 在不触发任何 Page.reload() 的前提下原地替换 UI 文本与占位符，完全免闪屏、免手动点击、React 安全且支持随时无损还原英文。
-  let liveI18nDictPromise = null;
-  let liveI18nDict = null;
-  let liveI18nEnabled = false;
-  let liveI18nObs = null;
-  let liveI18nTimer = 0;
-  const liveI18nPending = new Set();
-  const liveI18nOrigText = new WeakMap();
-  const liveI18nOrigAttr = new WeakMap();
-  const liveI18nTouchedTexts = new Set();
-  const liveI18nTouchedEls = new Set();
-  const I18N_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'PRE', 'CODE', 'TEXTAREA', 'INPUT', 'CANVAS']);
-  const I18N_ATTRS = ['placeholder', 'title', 'aria-label'];
-
-  const resolveOfficialI18nUrls = () => {
-    let basePrefix = '';
-    let versionParam = '';
-    try {
-      const scripts = document.scripts || [];
-      for (let i = scripts.length - 1; i >= 0; i--) {
-        const src = scripts[i].getAttribute('src') || '';
-        if (!src.includes('/main.js')) continue;
-        const u = new URL(src, window.location.href);
-        if (!u.pathname.endsWith('/main.js')) continue;
-        const prefix = u.pathname.slice(0, -8);
-        basePrefix = u.origin === window.location.origin ? prefix : `${u.origin}${prefix}`;
-        versionParam = u.searchParams.get('v') || '';
-        break;
-      }
-    } catch {}
-    const q = versionParam ? `?v=${encodeURIComponent(versionParam)}` : '';
-    return {
-      enUrl: `${basePrefix}/i18n/en.json${q}`,
-      zhUrl: `${basePrefix}/i18n/zh-CN.json${q}`,
-    };
-  };
-
-  const loadOfficialI18nDict = () => {
-    if (liveI18nDict) return Promise.resolve(liveI18nDict);
-    if (liveI18nDictPromise) return liveI18nDictPromise;
-    if (typeof window.fetch !== 'function') return Promise.resolve(null);
-    const { enUrl, zhUrl } = resolveOfficialI18nUrls();
-    liveI18nDictPromise = Promise.all([
-      window.fetch(enUrl, { credentials: 'same-origin' }).then((r) => (r && r.ok ? r.json() : null)).catch(() => null),
-      window.fetch(zhUrl, { credentials: 'same-origin' }).then((r) => (r && r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([enJson, zhJson]) => {
-      if (!enJson || !zhJson || typeof enJson !== 'object' || typeof zhJson !== 'object') {
-        liveI18nDictPromise = null;
-        return null;
-      }
-      const exact = new Map();
-      for (const [k, ev] of Object.entries(enJson)) {
-        const en = ev && typeof ev.message === 'string' ? ev.message.trim() : '';
-        const zv = zhJson[k];
-        const zh = zv && typeof zv.message === 'string' ? zv.message.trim() : '';
-        if (!en || !zh || en === zh) continue;
-        if (/\$[A-Z0-9_]+\$/.test(en)) continue;
-        if (!exact.has(en)) exact.set(en, zh);
-      }
-      liveI18nDict = exact.size > 0 ? exact : null;
-      return liveI18nDict;
-    }).catch(() => {
-      liveI18nDictPromise = null;
-      return null;
-    });
-    return liveI18nDictPromise;
-  };
-
-  const I18N_SKIP_ANCESTOR_SEL = '[data-atk-owned="1"], [data-ag-no-i18n="1"], [contenteditable="true"], pre, code, svg, .prose, .markdown-body, [data-message-content]';
-
-  const isI18nSkippedElement = (el) => {
-    if (!el || el.nodeType !== 1) return true;
-    if (I18N_SKIP_TAGS.has(el.tagName)) return true;
-    if (el.closest && el.closest(I18N_SKIP_ANCESTOR_SEL)) {
-      return true;
-    }
-    return false;
-  };
-
-  const translateTextNode = (node, dict) => {
-    if (!node || node.nodeType !== 3) return;
-    const parent = node.parentElement;
-    if (!parent || isI18nSkippedElement(parent)) return;
-    const raw = node.nodeValue || '';
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.length > 180) return;
-    const zh = dict.get(trimmed);
-    if (!zh || zh === trimmed) return;
-    // 每次命中新英文原文时刷新原始备份，防止 React 复用同一 Text 节点后关闭汉化还原出旧文案
-    liveI18nOrigText.set(node, raw);
-    liveI18nTouchedTexts.add(node);
-    const nextVal = raw.replace(trimmed, () => zh);
-    if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
-  };
-
-  const translateElementAttrs = (el, dict) => {
-    if (!el || el.nodeType !== 1) return;
-    if (el.closest && el.closest('[data-atk-owned="1"], [data-ag-no-i18n="1"], pre, code, svg, .prose, .markdown-body, [data-message-content]')) return;
-    for (const attr of I18N_ATTRS) {
-      if (!el.hasAttribute(attr)) continue;
-      const val = el.getAttribute(attr) || '';
-      const trimmed = val.trim();
-      if (!trimmed || trimmed.length > 180) continue;
-      const zh = dict.get(trimmed);
-      if (!zh || zh === trimmed) continue;
-      let rec = liveI18nOrigAttr.get(el);
-      if (!rec) {
-        rec = {};
-        liveI18nOrigAttr.set(el, rec);
-        liveI18nTouchedEls.add(el);
-      }
-      rec[attr] = val;
-      const nextVal = val.replace(trimmed, () => zh);
-      if (val !== nextVal) el.setAttribute(attr, nextVal);
-    }
-  };
-
-  const translateSubtree = (root, dict) => {
-    if (!root || !dict) return;
-    if (root.nodeType === 3) {
-      translateTextNode(root, dict);
-      return;
-    }
-    if (root.nodeType !== 1) return;
-    if (root.closest && root.closest('[data-atk-owned="1"], [data-ag-no-i18n="1"], pre, code, svg, .prose, .markdown-body, [data-message-content]')) return;
-    translateElementAttrs(root, dict);
-    if (root.querySelectorAll) {
-      root.querySelectorAll('[placeholder], [title], [aria-label]').forEach((el) => translateElementAttrs(el, dict));
-    }
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let cur = walker.nextNode();
-    while (cur) {
-      translateTextNode(cur, dict);
-      cur = walker.nextNode();
-    }
-  };
-
-  const pruneDetachedI18nNodes = () => {
-    if (liveI18nTouchedTexts.size > 400) {
-      for (const n of liveI18nTouchedTexts) {
-        if (!n.isConnected) {
-          liveI18nTouchedTexts.delete(n);
-          liveI18nOrigText.delete(n);
-        }
-      }
-    }
-    if (liveI18nTouchedEls.size > 400) {
-      for (const el of liveI18nTouchedEls) {
-        if (!el.isConnected) {
-          liveI18nTouchedEls.delete(el);
-          liveI18nOrigAttr.delete(el);
-        }
-      }
-    }
-  };
-
-  const flushLiveI18nQueue = () => {
-    liveI18nTimer = 0;
-    if (!liveI18nEnabled || !liveI18nDict || disposed) {
-      liveI18nPending.clear();
-      return;
-    }
-    const batch = Array.from(liveI18nPending);
-    liveI18nPending.clear();
-    for (const n of batch) {
-      if (n && n.isConnected) translateSubtree(n, liveI18nDict);
-    }
-    pruneDetachedI18nNodes();
-  };
-
-  const scheduleLiveI18nNode = (node) => {
-    if (!liveI18nEnabled || !liveI18nDict || !node) return;
-    liveI18nPending.add(node);
-    if (!liveI18nTimer) {
-      liveI18nTimer = setTimeout(flushLiveI18nQueue, 36);
-    }
-  };
-
-  const stopLiveI18n = (restoreEnglish = true) => {
-    liveI18nEnabled = false;
-    if (liveI18nTimer) { clearTimeout(liveI18nTimer); liveI18nTimer = 0; }
-    liveI18nPending.clear();
-    if (liveI18nObs) {
-      try { liveI18nObs.disconnect(); } catch {}
-      liveI18nObs = null;
-    }
-    if (restoreEnglish) {
-      for (const node of liveI18nTouchedTexts) {
-        const orig = liveI18nOrigText.get(node);
-        if (orig !== undefined && node.isConnected && node.nodeValue !== orig) {
-          try { node.nodeValue = orig; } catch {}
-        }
-        liveI18nOrigText.delete(node);
-      }
-      liveI18nTouchedTexts.clear();
-      for (const el of liveI18nTouchedEls) {
-        const rec = liveI18nOrigAttr.get(el);
-        if (rec && el.isConnected) {
-          for (const [attr, orig] of Object.entries(rec)) {
-            try { el.setAttribute(attr, orig); } catch {}
-          }
-        }
-        liveI18nOrigAttr.delete(el);
-      }
-      liveI18nTouchedEls.clear();
-    }
-  };
-
-  const startLiveI18n = () => {
-    if (disposed) return;
-    if (liveI18nEnabled && liveI18nObs && liveI18nDict) return;
-    liveI18nEnabled = true;
-    loadOfficialI18nDict().then((dict) => {
-      if (!dict || !liveI18nEnabled || disposed) return;
-      if (document.body) translateSubtree(document.body, dict);
-      if (!liveI18nObs && document.body) {
-        liveI18nObs = new MutationObserver((muts) => {
-          if (!liveI18nEnabled || !liveI18nDict) return;
-          for (const m of muts) {
-            if (m.type === 'characterData') {
-              scheduleLiveI18nNode(m.target);
-            } else if (m.type === 'attributes') {
-              translateElementAttrs(m.target, liveI18nDict);
-            } else if (m.type === 'childList') {
-              m.addedNodes.forEach((n) => {
-                if (n.nodeType === 1 || n.nodeType === 3) scheduleLiveI18nNode(n);
-              });
-            }
-          }
-        });
-        liveI18nObs.observe(document.body, {
-          childList: true,
-          subtree: true,
-          characterData: true,
-          attributes: true,
-          attributeFilter: I18N_ATTRS,
-        });
-      }
-    });
-  };
-
-  const syncNativeChineseLocale = (cfg) => {
-    const wantZh = Boolean(cfg && cfg.nativeChinese);
-    lsSet('atk-native-i18n', wantZh ? 'zh-CN' : 'en');
-    if (wantZh) {
-      startLiveI18n();
-    } else {
-      stopLiveI18n(true);
-    }
-  };
-
   const writeSettings = (next, fromHydrate = false, updatedAt = 0) => {
     _cachedSettings = sanitizeSettings(next);
     const raw = JSON.stringify(_cachedSettings);
@@ -620,7 +390,6 @@
       userMutatedSettings = true;
       pushPrefsToDaemon();
     }
-    syncNativeChineseLocale(_cachedSettings);
   };
 
   const markNode = (el) => {
@@ -681,17 +450,21 @@
 
   const resolveNativePolarity = () => {
     try {
+      const body = document.body;
+      if (body) {
+        if (body.classList.contains('theme-dark') || body.classList.contains('dark')) return 'dark';
+        if (body.classList.contains('theme-light') || body.classList.contains('light')) return 'light';
+      }
       const html = document.documentElement;
       if (html) {
         if (html.classList.contains('dark')) return 'dark';
         if (html.classList.contains('light')) return 'light';
         const dt = String(html.getAttribute('data-theme') || html.getAttribute('data-color-scheme') || '').toLowerCase();
         if (dt === 'dark' || dt === 'light') return dt;
-        const cs = String(html.style.colorScheme || '').toLowerCase();
+        const cs = String(html.style.colorScheme || getComputedStyle(html).colorScheme || '').toLowerCase();
         if (cs.includes('dark')) return 'dark';
         if (cs.includes('light')) return 'light';
       }
-      if (document.body && document.body.classList.contains('dark')) return 'dark';
     } catch {}
     return resolveSystemMode();
   };
@@ -1007,22 +780,26 @@ ${tokenLines}
   };
 
   // 向非 Swarm 的原生 Sidecar iframe 广播私有主题同步协议（避免使用官方 theme-change 触发 2.38.0 /preload.js TypeError）
-  let lastSidecarSig = '';
+  const boundSidecarIframes = new WeakSet();
+  const pushedSidecarSig = new WeakMap();
   const syncSidecarTheme = (theme, polarity, force = false, iconMeta = null, strongContrast = false, paletteDepth = 1.0) => {
     if (!IS_TOP_WINDOW) return;
-    const iframes = document.getElementsByTagName('iframe');
-    if (!iframes || iframes.length === 0) { lastSidecarSig = ''; return; }
-    const iconId = iconMeta ? iconMeta.id : 'none';
-    const stNow = readState();
-    const nativeCustom = !theme && ((stNow.mode === 'light' || stNow.mode === 'dark') || strongContrast || Math.abs(paletteDepth - 1.0) > 1e-4);
-    const sig = `${theme ? theme.id : 'native'}|${polarity || 'auto'}|${iconId}|${strongContrast ? 1 : 0}|${paletteDepth}|${nativeCustom ? 1 : 0}|${iframes.length}`;
-    if (!force && sig === lastSidecarSig) return;
-    lastSidecarSig = sig;
-    const rawP = polarity ? (theme ? theme[polarity] : (nativeCustom ? ATK_NATIVE_THEME_META[polarity] : null)) : null;
-    const p = rawP ? applyContrastPalette(rawP, polarity, strongContrast, paletteDepth) : null;
-    const ic = iconMeta || theme || ATK_NATIVE_THEME_META;
+    const iframes = document.querySelectorAll('iframe');
+    if (!iframes || iframes.length === 0) return;
+    const effPol = polarity === 'dark' ? 'dark' : 'light';
+    const isCustom = Boolean(theme);
+    const useCustomIcon = isCustom || (iconMeta && iconMeta.id !== 'native');
+    const ic = useCustomIcon ? (iconMeta || theme) : null;
+    const iconId = ic ? ic.id : 'native-mono';
+    const sig = `${theme ? theme.id : 'native'}|${effPol}|${iconId}|${strongContrast ? 1 : 0}|${paletteDepth}`;
+    const rawP = isCustom ? theme[effPol] : ATK_NATIVE_STATS_PALETTE[effPol];
+    const p = rawP
+      ? (isCustom || strongContrast || Math.abs(paletteDepth - 1.0) > 1e-4
+        ? applyContrastPalette(rawP, effPol, strongContrast, paletteDepth)
+        : rawP)
+      : null;
     const payload = {
-      mode: polarity || 'auto',
+      mode: effPol,
       themeId: theme ? theme.id : 'native',
       name: theme ? theme.name : ATK_NATIVE_THEME_META.name,
       iconSvg: ic ? (ic.iconSvg || '') : '',
@@ -1031,16 +808,31 @@ ${tokenLines}
       vars: p ? {
         bg0: p.bg0, bg1: p.bg1, card: p.card, layer2: p.bg2 || p.bg1, layer3: p.bg3, border1: p.border1, border2: p.border2,
         text1: p.text1, text2: p.text2, text3: p.text3, text4: p.text4,
-        accent: p.accent, accentDeep: p.accentDeep, gold: p.gold,
+        accent: p.accent, accentFg: p.accentFg || (effPol === 'dark' ? '#111113' : '#FFFFFF'), accentDeep: p.accentDeep, gold: p.gold,
         chartCache: p.chartCache, chartIn: p.chartUncached, chartOut: p.chartOutput,
         hm0: p.hm0, hm1: p.hm1, hm2: p.hm2, hm3: p.hm3, hm4: p.hm4, hm5: p.hm5, hm6: p.hm6, hm7: p.hm7,
       } : null,
     };
-    document.querySelectorAll('iframe').forEach((iframe) => {
+    iframes.forEach((iframe) => {
       try {
         const src = String(iframe.getAttribute('src') || '');
         if (/^plugin:\/\/swarm--/i.test(src)) return;
+        if (!boundSidecarIframes.has(iframe)) {
+          boundSidecarIframes.add(iframe);
+          addListener(iframe, 'load', () => {
+            if (disposed) return;
+            const _st = readState();
+            const _cfg = readSettings();
+            const _th = findThemeById(_st.themeId);
+            const _nf = !_th && (_st.mode === 'light' || _st.mode === 'dark');
+            const _pol = !_th ? (_nf ? _st.mode : resolveNativePolarity()) : (_st.mode === 'auto' ? resolveSystemMode() : _st.mode);
+            const _sl = getResolvedSlotIds(_st, _cfg);
+            syncSidecarTheme(_th, _pol, true, getThemeMetaById(_sl.iconId), _cfg.contrast === 'strong', clampStep(_cfg.paletteDepth, 0.2, 1.5, 0.1, 1.0));
+          });
+        }
+        if (!force && pushedSidecarSig.get(iframe) === sig) return;
         iframe.contentWindow?.postMessage({ type: 'atk-sidecar-theme', payload }, '*');
+        pushedSidecarSig.set(iframe, sig);
       } catch {}
     });
   };
@@ -2052,7 +1844,7 @@ ${tokenLines}
         title: '性能与兼容',
         subtitle: `当前版本 · v${esc(KIT_VERSION)}（已适配 Antigravity 2.41+）`,
         rightHtml: `<span class="atk-sp-ver-pill">v${esc(KIT_VERSION)}</span>`,
-        bodyHtml: `<div class="atk-sp-group-grid">${renderFeatCells(['mergeContextRing', 'holidayAutoYield', 'completionSound', 'lowSpecMode', 'autoRelaunchOnUpgrade', 'nativeChinese'])}</div>`,
+        bodyHtml: `<div class="atk-sp-group-grid">${renderFeatCells(['mergeContextRing', 'holidayAutoYield', 'completionSound', 'lowSpecMode', 'autoRelaunchOnUpgrade'])}</div>`,
       }),
     ].join('');
 
@@ -2918,19 +2710,22 @@ ${tokenLines}
     }
     if (imgs.size === 0) { lastPluginLogoSig = sig; lastPluginLogoMissTs = nowTs; return; }
     lastPluginLogoSig = sig;
-    if (!polarity || !theme || !theme[polarity]) {
+    if (!polarity) {
       imgs.forEach((im) => {
         const orig = im.getAttribute('data-atk-orig-src');
         if (orig) { im.src = orig; im.removeAttribute('data-atk-orig-src'); im.removeAttribute('data-atk-plugin-logo'); }
       });
       return;
     }
-    const p = theme[polarity];
-    const acc = p.accent || '#EC4141';
+    const effPol = polarity === 'dark' ? 'dark' : 'light';
+    const p = (!theme || theme.id === 'native' || !theme[effPol])
+      ? ATK_NATIVE_STATS_PALETTE[effPol]
+      : theme[effPol];
+    const acc = p.accent || '#2F75C3';
     const accDeep = p.accentDeep || acc;
     const bar1 = p.accentHover || acc;
-    const gold = p.gold || '#E5A93C';
-    const bgTint = p.accentSoft || (polarity === 'dark' ? 'rgba(255,255,255,0.08)' : '#FCEAEA');
+    const gold = p.gold || '#2F75C3';
+    const bgTint = p.accentSoft || (effPol === 'dark' ? 'rgba(78, 157, 224, 0.14)' : 'rgba(47, 117, 195, 0.10)');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none"><rect x="2.5" y="3.5" width="19" height="17" rx="4" fill="${bgTint}" stroke="${acc}" stroke-width="1.5"/><rect x="6" y="13" width="2.8" height="4.8" rx="1" fill="${bar1}" opacity="0.72"/><rect x="10.6" y="10.2" width="2.8" height="7.6" rx="1" fill="${acc}"/><rect x="15.2" y="7.5" width="2.8" height="10.3" rx="1" fill="${accDeep}"/><path d="M6.4 10.8 L11.6 8 L17.2 5.6" stroke="${gold}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     imgs.forEach((im) => {
@@ -4360,7 +4155,6 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     const html = document.documentElement;
     const st = readState();
     const cfg = readSettings();
-    syncNativeChineseLocale(cfg);
     const theme = findThemeById(st.themeId);
     const nativeForced = !theme && (st.mode === 'light' || st.mode === 'dark');
     const polarity = !theme ? (nativeForced ? st.mode : null) : (st.mode === 'auto' ? resolveSystemMode() : st.mode);
@@ -4742,7 +4536,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     for (let i = 0; i < mutations.length; i += 1) {
       const name = String(mutations[i]?.attributeName || '');
       if (!name || name.startsWith('data-atk-')) continue;
-      if (name === 'style') checkStyle = true;
+      if (name === 'style') { checkStyle = true; checkNativePol = true; }
       else if (name === 'class' || name === 'data-theme') { checkHoliday = true; checkNativePol = true; }
       else if (HOLIDAY_ATTR_RE.test(name)) checkHoliday = true;
     }
@@ -4771,6 +4565,22 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
   });
   if (document.documentElement) {
     htmlStyleObs.observe(document.documentElement, { attributes: true });
+  }
+  const bodyClassObs = new MutationObserver(() => {
+    if (disposed) return;
+    const nowPol = resolveNativePolarity();
+    if (nowPol !== lastNativePolaritySeen) {
+      lastNativePolaritySeen = nowPol;
+      const stNow = readState();
+      if (!findThemeById(stNow.themeId) && stNow.mode === 'auto') applyAll();
+    }
+  });
+  if (document.body) {
+    bodyClassObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  } else {
+    addListener(document, 'DOMContentLoaded', () => {
+      if (!disposed && document.body) bodyClassObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    });
   }
 
   window.__ATK_DISPOSE__ = () => {
@@ -4808,7 +4618,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     if (switchClearTimer) { clearTimeout(switchClearTimer); switchClearTimer = 0; }
     domObs.disconnect();
     htmlStyleObs.disconnect();
-    stopLiveI18n(true);
+    bodyClassObs.disconnect();
     if (typeof activeExtrasDispose === 'function') {
       try { activeExtrasDispose(); } catch {}
     }
@@ -4831,7 +4641,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     const html = document.documentElement;
     if (html) {
       const subAttrs = Object.values(SUB_FEATURE_MAP).flat().map((s) => s.attr).filter(Boolean);
-      for (const a of ['data-atk-mode', 'data-atk-theme-id', 'data-atk-contrast', 'data-atk-ambient-theme', 'data-atk-stage-theme', 'data-atk-icon-theme', 'data-atk-has-icon-theme', 'data-atk-modal-open', 'data-atk-official-holiday', 'data-atk-switching', 'data-atk-window-hidden', 'data-atk-has-dock', 'data-atk-live-card-open', 'data-atk-composer-focused', 'data-atk-quota-probing', 'data-atk-streaming', 'data-atk-play-btn-style', ...FEATURE_META.map((f) => f.attr), ...subAttrs]) {
+      for (const a of ['data-atk-mode', 'data-atk-theme-id', 'data-atk-contrast', 'data-atk-ambient-theme', 'data-atk-stage-theme', 'data-atk-icon-theme', 'data-atk-has-icon-theme', 'data-atk-modal-open', 'data-atk-official-holiday', 'data-atk-switching', 'data-atk-window-hidden', 'data-atk-has-dock', 'data-atk-live-card-open', 'data-atk-composer-focused', 'data-atk-quota-probing', 'data-atk-streaming', 'data-atk-play-btn-style', 'data-atk-native-zh', ...FEATURE_META.map((f) => f.attr), ...subAttrs]) {
         html.removeAttribute(a);
       }
     }
@@ -4839,6 +4649,9 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
 
   const bootRuntime = () => {
     if (disposed) return;
+    // 清理旧版本遗留的内置汉化标记与状态键
+    try { document.documentElement?.removeAttribute('data-atk-native-zh'); } catch {}
+    try { Storage.prototype.removeItem.call(localStorage, 'atk-native-i18n'); } catch {}
     // 初始会话不算一次“切换”，避免首次 2s 轮询误触发 conversationChanged 而重置动效
     lastLiveCid = getCurrentConversationId();
     applyAll();

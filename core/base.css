@@ -331,6 +331,20 @@ html[data-atk-composer-focused="1"] .atk-dock-bar {
     0 4px 14px color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 12%, transparent);
 }
 
+/* 原生主题下底部胶囊严格对齐官方会话框中性描边，不叠加蓝色聚焦/流式渲染条 */
+html[data-atk-theme-id="native"] .atk-dock-bar,
+html[data-atk-theme-id="native"][data-atk-composer-focused="1"] .atk-dock-bar,
+html[data-atk-theme-id="native"][data-atk-streaming="1"] .atk-dock-bar {
+  border-color: var(--card-border, var(--border, rgba(10, 10, 12, 0.08)));
+  border-top-color: transparent;
+  background: var(--card, #FFFFFF);
+  color: var(--secondary-foreground, #3F3F46);
+  box-shadow:
+    0 0 0 3px var(--onyx-frame, #F9F9F9),
+    0 0 0 4px var(--card-border, rgba(10, 10, 12, 0.07)),
+    0 4px 12px -2px rgba(10, 10, 12, 0.04);
+}
+
 .atk-live-pill {
   flex: 1 1 auto;
   min-width: 0;
@@ -1156,6 +1170,68 @@ body[data-has-three-layer-browser-hole="true"] .atk-live-card {
   animation: atk-pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+html[data-atk-theme-id="native"] .atk-stats-modal {
+  --atk-bg0: #FFFFFF;
+  --atk-bg1: #FAFAFA;
+  --atk-bg2: #F4F6F9;
+  --atk-bg3: #EAEFF5;
+  --atk-card: #FFFFFF;
+  --atk-border1: #E5E9F0;
+  --atk-border2: #D5DCE6;
+  --atk-text1: #0A0A0C;
+  --atk-text2: #3F3F46;
+  --atk-text3: #52525B;
+  --atk-text4: #71717A;
+  --atk-accent: #2F75C3;
+  --atk-accent-fg: #FFFFFF;
+  --atk-accent-deep: #1D588E;
+  --atk-accent-hover: #2664AB;
+  --atk-accent-soft: rgba(47, 117, 195, 0.10);
+  --atk-gold: #2F75C3;
+  --atk-chart-cache: #2F75C3;
+  --atk-chart-uncached: #7AA8DC;
+  --atk-chart-output: #94A3B8;
+  --atk-hm-0: #F2F4F7;
+  --atk-hm-1: #E3EDF8;
+  --atk-hm-2: #C5DCF3;
+  --atk-hm-3: #99C1EB;
+  --atk-hm-4: #639CDE;
+  --atk-hm-5: #2F75C3;
+  --atk-hm-6: #225A98;
+  --atk-hm-7: #163E6B;
+}
+
+:is(html[data-atk-theme-id="native"][data-atk-mode="dark"], html[data-atk-theme-id="native"].dark, html[data-atk-theme-id="native"]:has(body.theme-dark)) .atk-stats-modal {
+  --atk-bg0: #111317;
+  --atk-bg1: #171A1F;
+  --atk-bg2: #1E2228;
+  --atk-bg3: #262B33;
+  --atk-card: #1A1D22;
+  --atk-border1: #2A2F38;
+  --atk-border2: #373E49;
+  --atk-text1: #F1F5F9;
+  --atk-text2: #CBD5E1;
+  --atk-text3: #94A3B8;
+  --atk-text4: #7E8B9C;
+  --atk-accent: #4E9DE0;
+  --atk-accent-fg: #0B1220;
+  --atk-accent-deep: #3B82F6;
+  --atk-accent-hover: #6AB0EA;
+  --atk-accent-soft: rgba(78, 157, 224, 0.14);
+  --atk-gold: #4E9DE0;
+  --atk-chart-cache: #4E9DE0;
+  --atk-chart-uncached: #7EB8EB;
+  --atk-chart-output: #64748B;
+  --atk-hm-0: #1E2228;
+  --atk-hm-1: #1D2C3D;
+  --atk-hm-2: #213B57;
+  --atk-hm-3: #264C75;
+  --atk-hm-4: #2E6098;
+  --atk-hm-5: #3F7EC2;
+  --atk-hm-6: #5BA1E4;
+  --atk-hm-7: #8FC4F4;
+}
+
 .atk-stats-modal {
   width: min(860px, 94vw); max-height: 88vh; overflow-y: auto;
   overscroll-behavior: contain;
@@ -1217,7 +1293,7 @@ body[data-has-three-layer-browser-hole="true"] .atk-live-card {
 .atk-m-meta { font-size: 11.5px; color: var(--atk-text4, var(--muted-foreground, #736A6E)); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .atk-m-track { height: 6px; border-radius: 999px; background: var(--atk-bg3, var(--muted, rgba(128, 128, 128, 0.16))); position: relative; overflow: visible; }
 .atk-m-fill { display: flex; height: 6px; border-radius: 999px; position: relative; overflow: visible; }
-.atk-m-fill::after { content: ''; position: absolute; right: -4.5px; top: 50%; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 2px solid var(--atk-accent, var(--primary, #1A73E8)); box-shadow: 0 0 6px color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 50%, transparent); transform: translateY(-50%); }
+.atk-m-fill::after { content: ''; position: absolute; right: -4.5px; top: 50%; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; background: var(--atk-card, #FFFFFF); border: 2px solid var(--atk-accent, var(--primary, #1A73E8)); box-shadow: 0 0 6px color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 50%, transparent); transform: translateY(-50%); }
 .atk-sm-empty { text-align: center; padding: 26px 12px; color: var(--atk-text4, var(--muted-foreground, #736A6E)); font-size: 12.5px; line-height: 1.6; }
 
 @media (prefers-reduced-motion: reduce) {

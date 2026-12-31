@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const INSTALL_DIR = path.join(os.homedir(), '.antigravity-theme-kit');
 const MANIFEST_FILE = path.join(INSTALL_DIR, '.kit-manifest.json');
 const PID_FILE = path.join(INSTALL_DIR, 'daemon.pid');
