@@ -27,7 +27,7 @@ const THEMES_DIR = path.join(ROOT_DIR, 'themes');
 const PID_FILE = path.join(ROOT_DIR, 'daemon.pid');
 const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 
-const VERSION = '1.1.2';
+const VERSION = '1.1.3';
 const DEFAULT_PORTS = [9222, 9223, 9229, 9333];
 const POLL_INTERVAL_MS = 3500;
 const IDLE_POLL_INTERVAL_MS = 500;

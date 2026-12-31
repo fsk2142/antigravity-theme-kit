@@ -60,10 +60,10 @@
     "hm7": "#5C091B"
   },
   "dark": {
-    "accent": "#EC4141",
+    "accent": "#F86868",
     "accentFg": "#1A1012",
-    "accentDeep": "#EC4141",
-    "accentHover": "#F25555",
+    "accentDeep": "#E03A3A",
+    "accentHover": "#FF7E7E",
     "accentLink": "#FF6B6B",
     "accentSoft": "rgba(236, 65, 65, 0.18)",
     "accentSoftAlpha": "rgba(236, 65, 65, 0.18)",

@@ -1,5 +1,5 @@
 /**
- * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.1.2)
+ * Antigravity Theme Kit · 通用运行时引擎 (core/runtime.js · v1.1.3)
  *
  * 职责：
  *   1. 管理多套可插拔主题（themes/<id>/theme.json + 可选 extras.css / extras.js）
@@ -14,7 +14,7 @@
   }
 
   const BUNDLE = window.__ATK_BUNDLE__;
-  const KIT_VERSION = String((BUNDLE && BUNDLE.version) || '1.1.2');
+  const KIT_VERSION = String((BUNDLE && BUNDLE.version) || '1.1.3');
   const atkApiHeaders = (extra = {}) => (BUNDLE && BUNDLE.apiToken ? { ...extra, 'X-ATK-Token': BUNDLE.apiToken } : extra);
   if (!BUNDLE || !Array.isArray(BUNDLE.themes)) return;
 
@@ -210,7 +210,7 @@
     { key: 'eqDock', group: 'fx', label: '会话窗口活动动效', attr: 'data-atk-eq-dock' },
     { key: 'composerDecor', group: 'fx', label: '输入框边角纹理', attr: 'data-atk-composer-decor' },
     { key: 'sidebarEq', group: 'fx', label: '侧边栏活动会话动效', attr: 'data-atk-sidebar-eq' },
-    { key: 'workspaceVinyl', group: 'fx', label: '侧边栏会话图标', attr: 'data-atk-ws-vinyl' },
+    { key: 'workspaceVinyl', group: 'fx', label: '工作区文件夹图标', attr: 'data-atk-ws-vinyl' },
     { key: 'playStopBtn', group: 'fx', label: '开始/暂停图标', attr: 'data-atk-play-btn' },
     // 二、信息展示
     { key: 'liveMetricsPill', group: 'info', label: '底部实时遥测', attr: 'data-atk-live-pill' },
@@ -1328,9 +1328,20 @@ ${tokenLines}
   // ==========================================================================
   // 律动统计看板 Modal
   // ==========================================================================
+  let statsModalOpener = null;
+  let statsModalKeyHandler = null;
   const closeStatsModal = () => {
     const el = document.getElementById('atk-stats-backdrop');
+    if (statsModalKeyHandler) {
+      document.removeEventListener('keydown', statsModalKeyHandler, true);
+      statsModalKeyHandler = null;
+    }
     if (el) el.remove();
+    const opener = statsModalOpener;
+    statsModalOpener = null;
+    if (opener && opener.isConnected && typeof opener.focus === 'function') {
+      try { opener.focus({ preventScroll: true }); } catch {}
+    }
   };
 
   const exportCsv = () => {
@@ -1416,7 +1427,7 @@ ${tokenLines}
 
     modal.innerHTML = `
       <div class="atk-sm-header">
-        <div><div class="atk-sm-title">用量统计看板</div><div class="atk-sm-sub">离线被动读取本地 SQLite · 零网络请求 · Ctrl+Shift+M</div></div>
+        <div><div class="atk-sm-title" id="atk-stats-modal-title">用量统计看板</div><div class="atk-sm-sub">离线被动读取本地 SQLite · 零网络请求 · Ctrl+Shift+M</div></div>
         <div class="atk-sm-controls">${ranges}<button type="button" class="atk-sm-pill" data-atk-act="csv">导出 CSV</button><button type="button" class="atk-sm-pill" data-atk-act="ref">刷新</button><button type="button" class="atk-sm-pill" data-atk-act="cls">关闭</button></div>
       </div>${body}`;
 
@@ -1439,17 +1450,44 @@ ${tokenLines}
   const openStatsModal = () => {
     if (disposed || !IS_TOP_WINDOW || !document.body) return;
     if (!readSettings().rhythmStats) return;
+    const prevFocus = document.activeElement;
     closeStatsModal();
+    statsModalOpener = prevFocus && prevFocus !== document.body ? prevFocus : null;
     const bd = markNode(document.createElement('div'));
     bd.id = 'atk-stats-backdrop';
     bd.className = 'atk-stats-backdrop';
     const modal = markNode(document.createElement('div'));
     modal.id = 'atk-stats-modal';
     modal.className = 'atk-stats-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'atk-stats-modal-title');
+    modal.setAttribute('tabindex', '-1');
     bd.appendChild(modal);
     bd.onclick = (e) => { if (e.target === bd) closeStatsModal(); };
     document.body.appendChild(bd);
+    statsModalKeyHandler = (e) => {
+      if (e.key !== 'Tab' || !modal.isConnected) return;
+      const focusables = Array.from(modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+      if (focusables.length === 0) { e.preventDefault(); modal.focus({ preventScroll: true }); return; }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', statsModalKeyHandler, true);
     loadModal(modal);
+    requestAnimationFrame(() => {
+      if (modal.isConnected) {
+        const closeBtn = modal.querySelector('[data-atk-act="cls"]');
+        try { (closeBtn || modal).focus({ preventScroll: true }); } catch {}
+      }
+    });
   };
 
   // ==========================================================================
@@ -2439,6 +2477,9 @@ ${tokenLines}
             try {
               dockResizeObs.disconnect();
               dockResizeObs.observe(found.el);
+              if (found.el.parentElement) dockResizeObs.observe(found.el.parentElement);
+              const sb = document.querySelector('.bg-sidebar');
+              if (sb) dockResizeObs.observe(sb);
               dockObservedComposer = found.el;
             } catch {}
           }
@@ -4188,10 +4229,7 @@ const drawComposerCornerCanvas = (canvas, W, H, themeId, polarity, lowSpec) => {
     ensureStyleTag('atk-base-style', BUNDLE.baseCss || '');
 
     const extrasCssParts = [];
-    const ambThemeObj = BUNDLE.themes.find((t) => t.id === slots.ambientId);
-    const stgThemeObj = BUNDLE.themes.find((t) => t.id === slots.stageDecorId);
-    if (ambThemeObj && ambThemeObj.extrasCss) extrasCssParts.push(ambThemeObj.extrasCss);
-    if (stgThemeObj && stgThemeObj.id !== slots.ambientId && stgThemeObj.extrasCss) extrasCssParts.push(stgThemeObj.extrasCss);
+    if (theme && theme.extrasCss) extrasCssParts.push(theme.extrasCss);
 
     if (polarity && theme) {
       html.setAttribute('data-atk-mode', polarity);

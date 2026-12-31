@@ -513,8 +513,8 @@ html[data-atk-streaming="1"] .atk-qc-disc .atk-vinyl-rotor {
 }
 
 .atk-sp-step-btn {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -739,7 +739,7 @@ html[data-atk-streaming="1"] .atk-qc-disc .atk-vinyl-rotor {
   content: ''; position: absolute; top: 1px; left: 1px;
   width: 16px; height: 16px; border-radius: 50%; background: #FFFFFF;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24), 0 0.5px 1px rgba(0, 0, 0, 0.14);
-  transition: transform 0.22s cubic-bezier(0.34, 1.38, 0.64, 1);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .atk-qp-switch[aria-checked="true"] {
@@ -834,7 +834,7 @@ body[data-has-three-layer-browser-hole="true"] .atk-live-card {
     0 4px 12px rgba(0, 0, 0, 0.08),
     0 18px 44px rgba(0, 0, 0, 0.16);
   transition: opacity 0.16s ease;
-  animation: atk-pop-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: atk-pop-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 :is(html[data-atk-mode="dark"], html.dark) .atk-live-card {
@@ -1167,7 +1167,7 @@ body[data-has-three-layer-browser-hole="true"] .atk-live-card {
   position: fixed; inset: 0; z-index: 600;
   display: flex; align-items: center; justify-content: center;
   background: rgba(18, 16, 20, 0.46); backdrop-filter: blur(4px); padding: 20px;
-  animation: atk-pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: atk-pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 html[data-atk-theme-id="native"] .atk-stats-modal {
@@ -1293,7 +1293,7 @@ html[data-atk-theme-id="native"] .atk-stats-modal {
 .atk-m-meta { font-size: 11.5px; color: var(--atk-text4, var(--muted-foreground, #736A6E)); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .atk-m-track { height: 6px; border-radius: 999px; background: var(--atk-bg3, var(--muted, rgba(128, 128, 128, 0.16))); position: relative; overflow: visible; }
 .atk-m-fill { display: flex; height: 6px; border-radius: 999px; position: relative; overflow: visible; }
-.atk-m-fill::after { content: ''; position: absolute; right: -4.5px; top: 50%; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; background: var(--atk-card, #FFFFFF); border: 2px solid var(--atk-accent, var(--primary, #1A73E8)); box-shadow: 0 0 6px color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 50%, transparent); transform: translateY(-50%); }
+.atk-m-fill::after { content: ''; position: absolute; right: -4.5px; top: 50%; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; background: var(--atk-card, #FFFFFF); border: 2px solid var(--atk-accent, var(--primary, #1A73E8)); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22); transform: translateY(-50%); }
 .atk-sm-empty { text-align: center; padding: 26px 12px; color: var(--atk-text4, var(--muted-foreground, #736A6E)); font-size: 12.5px; line-height: 1.6; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1464,9 +1464,10 @@ html[data-atk-has-icon-theme="1"][data-atk-sidebar-eq="1"]:not(#__atk_s) [data-a
 
 .atk-running-icon {
   position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: 9px;
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1485,8 +1486,13 @@ html[data-atk-has-icon-theme="1"][data-atk-sidebar-eq="1"]:not(#__atk_s) [data-a
   animation: atk-spin 2.4s linear infinite;
 }
 
-html[data-atk-has-icon-theme="1"]:not(#__atk_s) [data-atk-now-playing="1"]:hover .atk-running-icon {
-  opacity: 0;
+html[data-atk-has-icon-theme="1"]:not(#__atk_s) :is(
+  [data-atk-now-playing="1"]:hover,
+  [data-atk-now-playing="1"]:focus-within,
+  [data-atk-now-playing="1"]:has([aria-expanded="true"]),
+  [data-atk-now-playing="1"]:has([data-state="open"])
+) .atk-running-icon {
+  opacity: 0 !important;
 }
 
 /* 位点 11：全局统一 ↑ / ✈ / ▶ 发送与 ■ 停止按钮（覆盖主对话框 + 全部子 Agent .surface-composer） */
@@ -1714,6 +1720,7 @@ html[data-atk-mode]:not(#__atk_s) ::selection {
 
 @media (prefers-reduced-motion: reduce) {
   .atk-qc-core,
+  .atk-running-icon,
   .atk-running-icon svg,
   [data-atk-now-playing="1"] {
     animation: none !important;
@@ -1755,13 +1762,17 @@ html[data-atk-streaming="1"] .atk-dock-bar {
   border-color: color-mix(in srgb, var(--atk-accent, var(--primary, #1A73E8)) 42%, var(--atk-composer-border, rgba(128, 128, 128, 0.28)));
 }
 [data-atk-ws-icon] {
-  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
 }
 [data-atk-ws-icon="open"] {
   transform: scale(1.06);
 }
+@keyframes atk-running-in {
+  from { opacity: 0; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1); }
+}
 .atk-running-icon {
-  animation: atk-pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: atk-running-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 

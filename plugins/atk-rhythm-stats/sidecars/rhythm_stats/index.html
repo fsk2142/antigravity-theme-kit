@@ -129,14 +129,30 @@
     transition: border-color 0.14s ease, color 0.14s ease;
   }
   .icon-btn:hover { border-color: var(--red); color: var(--red); }
+  .icon-btn:focus-visible,
+  .seg-btn:focus-visible,
+  .btn:focus-visible,
+  .filter-chip:focus-visible,
+  .tier-row:focus-visible,
+  .m-row:focus-visible {
+    outline: 2px solid var(--red);
+    outline-offset: 2px;
+  }
+  .hm-c:not(.pad):focus-visible {
+    outline: 2px solid var(--red);
+    outline-offset: 1px;
+    z-index: 2;
+  }
   .glossary-pop {
     display: none; position: absolute; right: 0; top: calc(100% + 8px); z-index: 80;
     width: 310px; padding: 12px 14px; border-radius: 12px;
     border: 1px solid color-mix(in srgb, var(--red) 28%, var(--border-2));
     background: var(--card); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
-    animation: atk-pop-in 0.14s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: atk-pop-in 0.14s cubic-bezier(0.16, 1, 0.3, 1) backwards;
   }
-  .glossary-wrap:hover .glossary-pop, .glossary-wrap:focus-within .glossary-pop { display: block; }
+  .glossary-wrap:hover .glossary-pop,
+  .glossary-wrap:focus-within .glossary-pop,
+  .glossary-wrap[data-open="1"] .glossary-pop { display: block; }
   .gl-title { font-size: 12.5px; font-weight: 700; margin-bottom: 8px; color: var(--red); }
   .gl-row { font-size: 11.5px; line-height: 1.5; margin-bottom: 5px; color: var(--text-3); }
   .gl-row b { color: var(--text-1); margin-right: 4px; }
@@ -229,7 +245,7 @@
     border: 1px solid color-mix(in srgb, var(--red) 32%, var(--border-2));
     background: var(--card); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
     color: var(--text-1); font-size: 12px; line-height: 1.5; min-width: 210px; max-width: 300px;
-    animation: atk-tip-in 0.14s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: atk-tip-in 0.14s cubic-bezier(0.16, 1, 0.3, 1) backwards;
   }
 
   /* Tab 1: 活跃热力图 + 右侧 7 档强度分布 */
@@ -303,7 +319,7 @@
     transition: transform 0.14s ease, filter 0.14s ease;
   }
   .tcol:hover .tstack { transform: translateY(-2px); filter: brightness(1.07); }
-  .peak { box-shadow: 0 0 10px 1px color-mix(in srgb, var(--red) 38%, transparent); animation: atk-peak-glow 2.4s ease-in-out infinite; }
+  .peak { outline: 1.5px solid var(--red); outline-offset: 1px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14); animation: atk-peak-glow 2.4s ease-in-out infinite; }
   .trend-x { display: flex; justify-content: space-around; gap: 8px; padding: 5px 8px 0; font-size: 10.5px; color: var(--text-4); }
   .tx-lbl { flex: 0 0 36px; text-align: center; white-space: nowrap; }
 
@@ -332,14 +348,14 @@
     position: absolute; right: -4.5px; top: 50%; transform: translateY(-50%);
     width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box;
     background: var(--card); border: 2px solid var(--red);
-    box-shadow: 0 0 6px color-mix(in srgb, var(--red) 55%, transparent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
     pointer-events: none; z-index: 2;
   }
 
   .empty { text-align: center; padding: 28px 12px; color: var(--text-4); font-size: 12.5px; line-height: 1.6; }
 
   @media (prefers-reduced-motion: reduce) {
-    .atk-vinyl-spin, .head-icon-wrap.is-spin svg, .head-icon-wrap.is-sway svg, .atk-eq-bar, .hover-tip, .glossary-pop { animation: none !important; transition: none !important; }
+    .atk-vinyl-spin, .head-icon-wrap.is-spin svg, .head-icon-wrap.is-sway svg, .atk-eq-bar, .peak, .hover-tip, .glossary-pop { animation: none !important; transition: none !important; }
   }
 </style>
 </head>
@@ -531,7 +547,7 @@
             const lv = getLv(x.val);
             const dim = activeTier > 0 && lv !== activeTier ? ' dim' : '';
             const sel = selDate === x.date ? ' selected' : '';
-            return `<div class="hm-c${dim}${sel}" data-hm-date="${x.date}" data-hm-lv="${lv}" style="background:var(--hm-${lv})"></div>`;
+            return `<div class="hm-c${dim}${sel}" role="button" tabindex="0" aria-pressed="${selDate === x.date ? 'true' : 'false'}" aria-label="${x.date} ${fmtMetric(x.val, curMetric)}" data-hm-date="${x.date}" data-hm-lv="${lv}" style="background:var(--hm-${lv})"></div>`;
           }).join('');
           return `<div class="hm-col"><div class="hm-m">${mLbl}</div>${cells}</div>`;
         }).join('');
@@ -540,7 +556,7 @@
         const tiersHtml = [1, 2, 3, 4, 5, 6, 7].map(lv => {
           const cnt = tierCounts[lv];
           const w = cnt > 0 ? Math.max(8, Math.round((cnt / maxTierCnt) * 100)) : 0;
-          return `<div class="tier-row" data-tier="${lv}" data-active="${activeTier === lv ? '1' : '0'}">
+          return `<div class="tier-row" role="button" tabindex="0" aria-pressed="${activeTier === lv ? 'true' : 'false'}" data-tier="${lv}" data-active="${activeTier === lv ? '1' : '0'}">
             <span class="tier-swatch" style="background:var(--hm-${lv})"></span>
             <span>${tierLabels[lv - 1]}</span>
             <span class="tier-bar-bg"><span class="tier-bar-fg" style="width:${w}%;background:var(--hm-${lv})"></span></span>
@@ -640,7 +656,7 @@
               pOut > 0 ? { w: pOut, c: 'var(--chart-out)' } : null,
             ].filter(Boolean);
             const segsHtml = segs.map((sg, si) => `<span class="m-seg${si === segs.length - 1 ? ' last-seg' : ''}" style="width:${sg.w}%;background:${sg.c}"></span>`).join('');
-            return `<div class="m-row" data-model-idx="${idx}" data-picked="${selModel === r.key ? '1' : '0'}">
+            return `<div class="m-row" role="button" tabindex="0" aria-pressed="${selModel === r.key ? 'true' : 'false'}" data-model-idx="${idx}" data-picked="${selModel === r.key ? '1' : '0'}">
               <div class="m-top">
                 <span class="m-name">${esc(r.key)}</span>
                 <span class="m-nums">
@@ -730,8 +746,8 @@
         ${streak > 0 ? `<span class="streak-badge">连续活跃 ${streak} 天</span>` : ''}
         <span class="meta-badge">${metaText}</span>
         <div class="head-right">
-          <div class="glossary-wrap">
-            <button type="button" class="icon-btn" title="悬停查看指标计算口径说明">?</button>
+          <div class="glossary-wrap" id="glossaryWrap">
+            <button type="button" class="icon-btn" id="glossaryBtn" aria-label="指标计算口径说明" aria-expanded="false" title="点击或悬停查看指标计算口径说明">?</button>
             <div class="glossary-pop">
               <div class="gl-title">用量统计口径说明</div>
               <div class="gl-row"><b>加权用量</b>加权等效 Token（未缓存输入×1 + 缓存读取×0.1 + 输出×4）</div>
@@ -766,17 +782,37 @@
     const clrTier = document.getElementById('clrTier');
     if (clrTier) clrTier.onclick = () => { activeTier = 0; render(lastData, false); };
 
+    const bindKeyActivate = (el, fn) => {
+      el.onkeydown = (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(); }
+      };
+    };
+    const glossaryWrap = document.getElementById('glossaryWrap');
+    const glossaryBtn = document.getElementById('glossaryBtn');
+    if (glossaryWrap && glossaryBtn) {
+      glossaryBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        const open = glossaryWrap.getAttribute('data-open') === '1';
+        glossaryWrap.setAttribute('data-open', open ? '0' : '1');
+        glossaryBtn.setAttribute('aria-expanded', open ? 'false' : 'true');
+      };
+    }
+
     const vc = window.__ATK_VIEW_CACHE__ || {};
     document.querySelectorAll('[data-tier]').forEach(el => {
-      el.onclick = () => {
+      const toggle = () => {
         const lv = Number(el.getAttribute('data-tier'));
         activeTier = activeTier === lv ? 0 : lv;
         render(lastData, false);
       };
+      el.onclick = toggle;
+      bindKeyActivate(el, toggle);
     });
     document.querySelectorAll('[data-hm-date]').forEach(el => {
       const dt = el.getAttribute('data-hm-date');
-      el.onclick = () => { selDate = selDate === dt ? '' : dt; render(lastData, false); };
+      const toggle = () => { selDate = selDate === dt ? '' : dt; render(lastData, false); };
+      el.onclick = toggle;
+      bindKeyActivate(el, toggle);
       el.onmousemove = (ev) => {
         const item = vc.hmMap && vc.hmMap.get(dt);
         if (!item) return;
@@ -800,7 +836,9 @@
       const idx = Number(el.getAttribute('data-model-idx'));
       const r = vc.rows && vc.rows[idx];
       if (!r) return;
-      el.onclick = () => { selModel = selModel === r.key ? '' : r.key; render(lastData, false); };
+      const toggle = () => { selModel = selModel === r.key ? '' : r.key; render(lastData, false); };
+      el.onclick = toggle;
+      bindKeyActivate(el, toggle);
       el.onmousemove = (ev) => {
         const share = ((r.val / (vc.sumRowVal || 1)) * 100).toFixed(1);
         const hit = (r.inTok + r.cacheRead) > 0 ? ((r.cacheRead / (r.inTok + r.cacheRead)) * 100).toFixed(2) : '0.00';
@@ -875,6 +913,25 @@
       }
     } else {
       for (const k of keys) rootEl.style.removeProperty(k);
+    }
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      const gw = document.getElementById('glossaryWrap');
+      const gb = document.getElementById('glossaryBtn');
+      if (gw && gw.getAttribute('data-open') === '1') {
+        gw.setAttribute('data-open', '0');
+        if (gb) { gb.setAttribute('aria-expanded', 'false'); gb.focus(); }
+      }
+      hideTip();
+    }
+  });
+  document.addEventListener('click', (ev) => {
+    const gw = document.getElementById('glossaryWrap');
+    const gb = document.getElementById('glossaryBtn');
+    if (gw && gw.getAttribute('data-open') === '1' && !gw.contains(ev.target)) {
+      gw.setAttribute('data-open', '0');
+      if (gb) gb.setAttribute('aria-expanded', 'false');
     }
   });
   sendSidecarReady();
